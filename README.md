@@ -13,6 +13,41 @@ This repository contains the reviewed native candidate and its source-level hard
 - If the manager hangs or is suspended after the network is unlocked, the independent watchdog must reapply both WFP locks before terminating the manager and its protected process jobs.
 - Combined Lite working set must remain strictly below 20,000,000 bytes during simultaneous Claude + Kiro operation.
 
+## Protected automatic updates for Claude and Kiro (review candidate)
+
+The original scheduled-task shortcuts stay unchanged. The native task host
+now runs one **short-lived** Windows PowerShell 5.1 startup preflight before
+launching the existing C++ native manager. It does not stay resident.
+
+On each protected launch, the preflight discovers the registered Claude Store
+package and current per-user Kiro installation, restores the SHA-pinned
+Kiro `kiro_ipc.py` / `_kiro_guard_ipc.pth` pair if the installer replaced
+its Python environment, reconciles both executable-identity WFP manifests,
+and checks both locked/base filter counts **before** the native manager may
+start. It refuses to run if discovery, IPC integrity or WFP reconciliation
+fails. It does not unlock WFP or launch either app directly.
+
+Install this integration **once** from an elevated PowerShell after syncing
+the reviewed branch, with both clients and Lite native processes closed:
+
+```powershell
+& 'D:\AI-Switcher\claude-swithcer\windows\Install-AutoUpdate.ps1'
+```
+
+This deploys only the startup host, reconciler and pinned IPC source into
+`D:\AI-Switcher\AI_Switcher_Lite_FlClashOnly`, keeping backups under its
+`backups/auto-update-installer/` directory. It does **not** replace installed
+native EXEs or weaken WFP. Every protected startup writes a status report in
+`reports/auto-update/latest.txt` and dated JSON records. If Kiro's package
+layout or Claude's package identity changes unexpectedly, startup fails closed
+instead of guessing paths. Existing active native sessions are not rewritten.
+
+**Verification boundary:** PowerShell 5.1 syntax and source-contract tests run
+in GitHub Actions. Live Windows package discovery, actual WFP filter changes,
+DNS/DoH/IPv6 leak testing, and <20,000,000-byte combined working set still
+require on-device acceptance. Do not call the updater production-approved
+until those checks have passed.
+
 ## What the supplied 2026-11-07 package actually proves
 
 - Original archive baseline: `python -m pytest -q` yielded **28 passed, 1 skipped**.
@@ -28,11 +63,11 @@ The full sanitized source tree is committed to branch `directory-root-ai-switche
 `https://github.com/XDE10/claude-swithcer`.
 
 Clone or fast-forward the branch into a **separate sibling checkout**, then run
-`windows/OneClick-Prepare.ps1 -ProjectRoot D:\AI-Switcher`.
+`windows/OneClick-Prepare.ps1 -ProjectRoot D:\AI-Switcher\AI_Switcher_Lite_FlClashOnly`.
 This verifies the source manifest, preserves backup copies in the existing project's
 `backups/`, uses a temporary internal ZIP solely to reuse transactional source
 validation, and builds **staged** native candidates. No ZIP is downloaded and no
-installed EXE or WFP rule is replaced by this step. See `docs/GITHUB_ONE_TIME.md`. The recommended layout is `D:\AI-Switcher\` for the installed project and `D:\AI-Switcher\source\` for its Git checkout. Existing scheduled tasks and WFP manifests must be migrated and verified before running the updater at the new path.
+installed EXE or WFP rule is replaced by this step. See `docs/GITHUB_ONE_TIME.md`. The current layout uses `D:\AI-Switcher\AI_Switcher_Lite_FlClashOnly\` as production and `D:\AI-Switcher\claude-swithcer\` as the sibling checkout. Existing scheduled tasks and WFP manifests must be migrated and verified before running the updater at the new path.
 
 The source-applying helper `Apply-NativeHardening.ps1` remains in the repository
 for offline testing and archive-based recovery, but is no longer the default
