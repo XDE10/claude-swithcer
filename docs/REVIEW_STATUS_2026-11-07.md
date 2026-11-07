@@ -15,9 +15,9 @@
 - Acceptance script now logs old/candidate manager and watchdog SHA-256 values; requires both Kiro's GUI window and local gateway listener; and evaluates the greater of sampled combined working set and the manager/watchdog lifetime high-water sum.
 
 ## Tests run on review host
-`python -m pytest -q`: **37 passed, 1 skipped**. The skipped test requires Windows and does not validate WFP or native process control on this host.
+`python -m pytest -q`: **38 passed, 1 skipped**. The skipped test requires Windows and does not validate WFP or native process control on this host.
 
-Five new platform-independent contract tests assert the failover ordering and acceptance gates. They do not replace Windows integration testing.
+Additional platform-independent contract tests assert the failover ordering and acceptance gates. They do not replace Windows integration testing.
 
 ## Not completed
 - No native Windows rebuild was possible in this review environment. A guarded source-apply script was added; it verifies the native task entry points, backs up changed files under `backups/`, quarantines obsolete active-path launchers, and explicitly does not replace EXEs or modify WFP.

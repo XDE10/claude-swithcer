@@ -34,7 +34,7 @@
     {
       "path": "README.md",
       "size": 6207,
-      "sha256": "5c478e926ce250ec596bac4ad8078b203264dd194cd0fda72c12c720657912b3"
+      "sha256": "382732b3a3c1a8ba1d2cce2e385e0d1834dedec9af0f25d4befa1884a5772c4b"
     },
     {
       "path": "app/README.md",
@@ -88,8 +88,8 @@
     },
     {
       "path": "docs/REVIEW_STATUS_2026-11-07.md",
-      "size": 2947,
-      "sha256": "a120935504f133638604a06a58c25ca90beca201bbc0d56526b27261e1cec5e8"
+      "size": 2949,
+      "sha256": "542d16b0b5f88b8a468f827c0f4ecef35b1a0a0bbce42bc957e9ea6a4136efae"
     },
     {
       "path": "docs/VERIFY_AND_BACKLOG.md",

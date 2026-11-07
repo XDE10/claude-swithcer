@@ -26,7 +26,7 @@ if (Test-Path -LiteralPath (Join-Path $checkout '.git')) {
     git clone --branch $branch --single-branch 'https://github.com/XDE10/claude-swithcer.git' $checkout
     if ($LASTEXITCODE -ne 0) { throw 'GitHub 克隆失败；请确认 Git 已认证' }
 }
-& (Join-Path $checkout 'windows\OneClick-Prepare.ps1') -ProjectRoot $project
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $checkout 'windows\OneClick-Prepare.ps1') -ProjectRoot $project
 if ($LASTEXITCODE -ne 0) { throw '预备流程未全部通过，查看项目 reports/github-once 中的报告' }
 ```
 

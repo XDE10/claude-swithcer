@@ -16,7 +16,7 @@ This repository contains the reviewed native candidate and its source-level hard
 ## What the supplied 2026-11-07 package actually proves
 
 - Original archive baseline: `python -m pytest -q` yielded **28 passed, 1 skipped**.
-- After this review's new source-contract tests and hardening patch: **37 passed, 1 skipped** on the review host. The skipped case is Windows-only watchdog integration.
+- After this review's new source-contract tests and hardening patch: **38 passed, 1 skipped** on the review host. The skipped case is Windows-only watchdog integration.
 - The archived WFP report records 17 isolated checks for each application's copied rules. This is historical evidence, not a fresh test performed by this repository review.
 - The session transcript reports a 19.73 MB Lite working-set peak in a prior WFP regression run. That is not proof of the candidate's simultaneous Claude + Kiro peak.
 - The archive's migration report records `CUTOVER_FAILED` at `VERIFY_LISTENER_OWNER` for port 17892 and reports rollback restored.
