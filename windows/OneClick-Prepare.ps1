@@ -37,17 +37,11 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $reportPath = Join-Path $reportDir "github-once-$stamp.json"
 $stage = Join-Path $root ("runtime\github-once-$stamp-" + [guid]::NewGuid().ToString('N'))
 $archivePath = Join-Path $stage 'reviewed-source.zip'
-function Get-CanonicalUtf8Bytes([string]$Path) {
-    $rawBytes = [IO.File]::ReadAllBytes($Path)
-    $strictUtf8 = [Text.UTF8Encoding]::new($false, $true)
-    try {
-        $sourceText = $strictUtf8.GetString($rawBytes)
-    } catch {
-        throw "Reviewed source is not valid UTF-8: $Path"
-    }
-    # Use literal CR/LF strings here; PowerShell backticks are string escapes, not regex escapes.
-    $canonicalText = $sourceText.Replace("`r`n", "`n").Replace("`r", "`n")
-    return ,([Text.UTF8Encoding]::new($false).GetBytes($canonicalText))
+function Get-ReviewedSourceBytes([string]$Path) {
+    # The reviewed manifest records exact repository blob bytes, not a normalized
+    # line-ending representation. The repository .gitattributes uses * -text so
+    # Git preserves CRLF/LF exactly; do not rewrite bytes before hashing or staging.
+    return ,([IO.File]::ReadAllBytes($Path))
 }
 
 $report = [ordered]@{
@@ -85,15 +79,15 @@ try {
         # The reviewed manifest is canonical UTF-8/LF, so normalize line endings
         # before checking byte length and SHA-256. This preserves content integrity
         # while avoiding false failures caused solely by the local Git setting.
-        [byte[]]$canonicalBytes = Get-CanonicalUtf8Bytes $source
+        [byte[]]$sourceBytes = Get-ReviewedSourceBytes $source
         $sha = [Security.Cryptography.SHA256]::Create()
         try {
-            $hash = [BitConverter]::ToString($sha.ComputeHash($canonicalBytes)).Replace('-', '').ToLowerInvariant()
+            $hash = [BitConverter]::ToString($sha.ComputeHash($sourceBytes)).Replace('-', '').ToLowerInvariant()
         } finally {
             $sha.Dispose()
         }
-        if ($canonicalBytes.Length -ne [long]$item.size -or $hash -ne ([string]$item.sha256).ToLowerInvariant()) {
-            throw "Reviewed source SHA-256 mismatch after canonical LF normalization: $relative"
+        if ($sourceBytes.Length -ne [long]$item.size -or $hash -ne ([string]$item.sha256).ToLowerInvariant()) {
+            throw "Reviewed source SHA-256 mismatch: $relative (expected $($item.size)/$($item.sha256), actual $($sourceBytes.Length)/$hash)"
         }
         $report.sourceHashChecks++
     }
@@ -141,8 +135,8 @@ try {
         $source = Join-Path $repoRoot ($relative.Replace('/','\'))
         $dest = Join-Path $packageRoot ($relative.Replace('/','\'))
         New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
-        [byte[]]$canonicalBytes = Get-CanonicalUtf8Bytes $source
-        [IO.File]::WriteAllBytes($dest, $canonicalBytes)
+        [byte[]]$sourceBytes = Get-ReviewedSourceBytes $source
+        [IO.File]::WriteAllBytes($dest, $sourceBytes)
     }
     Copy-Item -LiteralPath $manifestPath -Destination (Join-Path $packageRoot 'SOURCE_MANIFEST.json')
     Add-Type -AssemblyName System.IO.Compression.FileSystem
