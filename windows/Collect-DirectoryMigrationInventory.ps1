@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
-    [string]$ProjectRoot = 'D:\AIS_Lite_Review\AI_Switcher_Lite_FlClashOnly',
+    [string]$ProjectRoot = 'D:\AI-Switcher\AI_Switcher_Lite_FlClashOnly',
+    [string]$PreviousProjectRoot = 'D:\AIS_Lite_Review\AI_Switcher_Lite_FlClashOnly',
     [string]$TargetRoot = 'D:\AI-Switcher'
 )
 $ErrorActionPreference = 'Stop'
@@ -20,6 +21,8 @@ $reportDir = Join-Path $ProjectRoot 'reports\path-migration'
 New-Item -ItemType Directory -Force -Path $reportDir | Out-Null
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $reportPath = Join-Path $reportDir "directory-inventory-$stamp.json"
+$appDirectory = Join-Path $TargetRoot 'AI_Switcher_Lite_FlClashOnly'
+$gitCheckout = Join-Path $TargetRoot 'claude-swithcer'
 
 $excluded = '\\(reports|logs|runtime|backups|\.git)\\'
 $files = @(Get-ChildItem -LiteralPath $ProjectRoot -Force -Recurse -File -ErrorAction SilentlyContinue |
@@ -30,10 +33,24 @@ $report = [ordered]@{
     checkedAt = (Get-Date).ToString('o')
     projectRoot = $ProjectRoot
     targetRoot = $TargetRoot
+    previousProjectRoot = $PreviousProjectRoot
+    layout = [ordered]@{
+        installedProject = [ordered]@{
+            path = $appDirectory
+            exists = (Test-Path -LiteralPath $appDirectory -PathType Container)
+            matchesProjectRoot = ($ProjectRoot.TrimEnd('\') -eq $appDirectory.TrimEnd('\'))
+        }
+        gitCheckout = [ordered]@{
+            path = $gitCheckout
+            exists = (Test-Path -LiteralPath $gitCheckout -PathType Container)
+            hasGit = (Test-Path -LiteralPath (Join-Path $gitCheckout '.git'))
+            branch = $null
+            commit = $null
+            workingTreeClean = $null
+        }
+    }
     target = [ordered]@{
         exists = (Test-Path -LiteralPath $TargetRoot -PathType Container)
-        hasGit = (Test-Path -LiteralPath (Join-Path $TargetRoot '.git'))
-        hasSourceGit = (Test-Path -LiteralPath (Join-Path $TargetRoot 'source\.git'))
         entries = @()
     }
     rootDirectories = @()
@@ -44,6 +61,7 @@ $report = [ordered]@{
     wfpManifests = @()
     helperBinaries = @()
     protectedTasks = @()
+    allTasksReferencingProjectRoots = @()
     appxPackages = @()
     uninstallEntries = @()
     runningClientProcesses = @()
@@ -52,12 +70,24 @@ $report = [ordered]@{
     verdict = 'INVENTORY_ONLY_NO_SYSTEM_CHANGES'
 }
 
+if ($report.layout.gitCheckout.hasGit) {
+    $gitCommand = Get-Command git.exe -ErrorAction SilentlyContinue
+    if ($null -ne $gitCommand) {
+        $branchName = (& $gitCommand.Source -C $gitCheckout branch --show-current 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0) { $report.layout.gitCheckout.branch = $branchName }
+        $commitId = (& $gitCommand.Source -C $gitCheckout rev-parse HEAD 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0) { $report.layout.gitCheckout.commit = $commitId }
+        $statusLines = @(& $gitCommand.Source -C $gitCheckout status --porcelain 2>$null)
+        if ($LASTEXITCODE -eq 0) { $report.layout.gitCheckout.workingTreeClean = ($statusLines.Count -eq 0) }
+    }
+}
+
 if ($report.target.exists) {
     $report.target.entries = @(Get-ChildItem -LiteralPath $TargetRoot -Force -ErrorAction SilentlyContinue |
         Select-Object Name, FullName, Mode, Length)
 }
 
-foreach ($name in @('bin','system','private','windows','logs','reports','runtime','backups','source')) {
+foreach ($name in @('bin','private','windows','logs','reports','runtime','backups','tests')) {
     $path = Join-Path $ProjectRoot $name
     $report.rootDirectories += [ordered]@{
         name = $name
@@ -143,6 +173,34 @@ foreach ($name in @('AISLiteNative.exe','AISLiteWatchdog.exe','wfp_guard.exe','K
             path = $file.FullName.Substring($ProjectRoot.Length + 1)
             bytes = $file.Length
             sha256 = $hash
+        }
+    }
+}
+
+$allTasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue)
+foreach ($candidate in $allTasks) {
+    $matchedActions = @()
+    foreach ($action in $candidate.Actions) {
+        $parts = @()
+        foreach ($propertyName in @('Execute','Arguments','WorkingDirectory','ClassId','Data')) {
+            $property = $action.PSObject.Properties[$propertyName]
+            if ($null -ne $property -and $null -ne $property.Value) {
+                $value = [string]$property.Value
+                if (-not [string]::IsNullOrWhiteSpace($value)) { $parts += $value }
+            }
+        }
+        $actionText = $parts -join ' '
+        if ($actionText.IndexOf($PreviousProjectRoot,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+            $actionText.IndexOf($ProjectRoot,[StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $matchedActions += [ordered]@{ text = $actionText }
+        }
+    }
+    if ($matchedActions.Count -gt 0) {
+        $report.allTasksReferencingProjectRoots += [ordered]@{
+            taskPath = [string]$candidate.TaskPath
+            taskName = [string]$candidate.TaskName
+            state = [string]$candidate.State
+            actions = $matchedActions
         }
     }
 }
@@ -233,10 +291,17 @@ foreach ($file in $files) {
         $lineNumber = 0
         foreach ($line in [IO.File]::ReadLines($file.FullName)) {
             $lineNumber++
-            if ($line.IndexOf($ProjectRoot,[StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $matchedRoot = $null
+            if ($line.IndexOf($PreviousProjectRoot,[StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                $matchedRoot = $PreviousProjectRoot
+            } elseif ($line.IndexOf($ProjectRoot,[StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                $matchedRoot = $ProjectRoot
+            }
+            if ($null -ne $matchedRoot) {
                 $report.oldRootReferences += [ordered]@{
                     file = $file.FullName.Substring($ProjectRoot.Length + 1)
                     line = $lineNumber
+                    matchedRoot = $matchedRoot
                 }
             }
         }
