@@ -77,14 +77,27 @@ try {
     }
     Write-Host "Verified $($report.sourceHashChecks) reviewed source files and their SHA-256 hashes."
 
-    # A baseline can only be useful if both existing applications are already open.
+    # A comparable baseline is mandatory: never prepare a candidate without
+    # measuring the currently installed Lite under simultaneous Claude + Kiro use.
     $claude = @(Get-Process Claude -ErrorAction SilentlyContinue)
     $kiro = @(Get-Process KiroCrew -ErrorAction SilentlyContinue)
-    if ($claude.Count -gt 0 -and $kiro.Count -gt 0) {
-        Write-Host "Sampling the CURRENT installed version for $BaselineSeconds seconds before changing any source."
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'windows\Measure-LiteMemory.ps1') -Label baseline -Seconds $BaselineSeconds -ReportRoot $root
-        $report.baselineMeasurement = if ($LASTEXITCODE -eq 0) { 'RECORDED' } else { 'FAILED_OR_INCONCLUSIVE' }
+    $manager = @(Get-Process AISLiteNative -ErrorAction SilentlyContinue)
+    if ($claude.Count -eq 0 -or $kiro.Count -eq 0 -or $manager.Count -eq 0) {
+        throw 'Before running this one-click update, start the CURRENT Lite and open both Claude and Kiro. No source has been changed.'
     }
+    Write-Host "Sampling the CURRENT installed version for $BaselineSeconds seconds before changing any source."
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'windows\Measure-LiteMemory.ps1') -Label baseline -Seconds $BaselineSeconds -ReportRoot $root
+    $baselineFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'reports\memory') -Filter 'baseline-*.json' -File | Sort-Object LastWriteTime -Descending)
+    if ($baselineFiles.Count -eq 0) { throw 'No baseline JSON was produced. No source has been changed.' }
+    $baselineData = Get-Content -LiteralPath $baselineFiles[0].FullName -Raw | ConvertFrom-Json
+    if ($baselineData.result -notin @('SAMPLED_BELOW_LIMIT_NOT_FULL_ACCEPTANCE','OVER_LIMIT_OR_CONSERVATIVE_BOUND') -or
+        $null -eq $baselineData.gateFigureBytes -or [long]$baselineData.gateFigureBytes -le 0) {
+        throw "Current Lite memory baseline is inconclusive ($($baselineData.result)). No source has been changed."
+    }
+    $report.baselineMeasurement = 'RECORDED'
+    $report.baselineReport = $baselineFiles[0].FullName
+    $report.baselineGateFigureBytes = [long]$baselineData.gateFigureBytes
+    Write-Host "Baseline captured: $($report.baselineGateFigureBytes) bytes. Candidate must be below 20,000,000 bytes and no higher than this baseline."
     if (@(Get-Process AISLiteNative,AISLiteWatchdog,Claude,KiroCrew -ErrorAction SilentlyContinue).Count -gt 0) {
         Write-Host 'Save your work and close BOTH Claude and Kiro before continuing. The installed EXE will NOT be replaced.'
         [void](Read-Host 'Press Enter after closing both applications')
