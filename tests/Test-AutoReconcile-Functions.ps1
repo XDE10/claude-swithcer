@@ -42,7 +42,8 @@ try{
     if(!(Test-Path -LiteralPath (Join-Path $backup 'claude-manifest.txt'))){throw 'Backup missing'}
     if((Write-Changed $manifest $plan.text)){throw 'Repeated reconciliation should be idempotent'}
     $inventory=@(Exes $folder)
-    if($inventory.Count -ne 1 -or [string]$inventory[0] -ne [string]$next){throw ('Executable discovery failed: count='+$inventory.Count+' got='+($inventory|Out-String)+' expected='+$next+' type='+$inventory[0].GetType().FullName)}
+    $canonical=(Get-Item -LiteralPath $next).FullName
+    if($inventory.Count -ne 1 -or [string]$inventory[0] -ne [string]$canonical){throw "Executable discovery failed: $($inventory -join ', ')"}
     Write-Host 'AUTO-RECONCILE FUNCTION TESTS PASSED'
 } finally {
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
