@@ -31,6 +31,16 @@ foreach ($client in @('Claude','Kiro')) {
         throw "Task AISLite-Protected-$client does not target the native VBS host. No files changed."
     }
 }
+$legacyTaskRefs = @(Get-ScheduledTask | Where-Object {
+    if ($_.State -eq 'Disabled') { return $false }
+    @($_.Actions | Where-Object {
+        $_.Arguments -match '(Start-Lite\.ps1|Lite-Task-Runner\.ps1|Lite-Hidden-TaskHost\.rollback\.vbs)'
+    }).Count -gt 0
+})
+if ($legacyTaskRefs.Count -gt 0) {
+    $names = ($legacyTaskRefs | ForEach-Object { $_.TaskName }) -join ', '
+    throw "Enabled scheduled tasks still reference legacy launchers: $names. No files changed."
+}
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $stage = Join-Path $root ('runtime\source-stage-' + [guid]::NewGuid().ToString('N'))
@@ -41,6 +51,7 @@ $report = [ordered]@{
     timestamp = (Get-Date).ToUniversalTime().ToString('o')
     projectRoot = $root
     package = [IO.Path]::GetFileName($zipPath)
+    packageSha256 = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash
     backupRoot = $backup
     filesVerified = 0
     filesInstalled = 0
@@ -65,6 +76,10 @@ try {
         $declared = @($manifest.files | ForEach-Object { [string]$_.path })
         $archivePayload = @($archive.Entries | Where-Object { $_.FullName -ne 'SOURCE_MANIFEST.json' -and -not $_.FullName.EndsWith('/') } | ForEach-Object { $_.FullName })
         if ($archivePayload.Count -ne $declared.Count) { throw 'Archive and source manifest entry counts differ.' }
+        if (@($archivePayload | Sort-Object -Unique).Count -ne $archivePayload.Count -or
+            @($declared | Sort-Object -Unique).Count -ne $declared.Count) {
+            throw 'Duplicate archive or manifest paths are not allowed.'
+        }
         foreach ($archivePath in $archivePayload) {
             if ($declared -notcontains $archivePath) { throw "Unmanifested archive entry: $archivePath" }
         }

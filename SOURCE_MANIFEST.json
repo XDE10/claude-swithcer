@@ -1,0 +1,235 @@
+{
+  "generated": "2026-11-07T04:41:49.852271+00:00",
+  "files": [
+    {
+      "path": ".gitignore",
+      "size": 363,
+      "sha256": "334f04601eb7de7f5c5b52e83c67e2c3708885c107c824daaefa7624cbbb68d7"
+    },
+    {
+      "path": "Apply-NativeHardening.ps1",
+      "size": 9660,
+      "sha256": "30896d1c995c3cc799390eda5756b2c297b1c457c56585f1b1e46e8cfc6140ca"
+    },
+    {
+      "path": "Open-Claude.cmd",
+      "size": 109,
+      "sha256": "eefb49205eafc2e6a22e51457d907ce210c4ddb96dec219df0143af791b4e090"
+    },
+    {
+      "path": "Open-Kiro.cmd",
+      "size": 107,
+      "sha256": "29f2993947158af4dd3483e3e78cdf1624092daa9c533bb69c1d68c69f060d26"
+    },
+    {
+      "path": "Publish-ReviewedSource.ps1",
+      "size": 6859,
+      "sha256": "59d14d9fa7eb7a6a7f0280a01bde667c8750f9cc2952f2cf11e21c546c318cc1"
+    },
+    {
+      "path": "README-简版.txt",
+      "size": 3420,
+      "sha256": "cb64c4e9c2abdcf9f26599fad6eb1c7c6301bc74d463d4284bb41f7c46205aca"
+    },
+    {
+      "path": "README.md",
+      "size": 6582,
+      "sha256": "3d24eed910e0a14092bf28fcbd16622b08d66b5c130908295609c6678bfba95b"
+    },
+    {
+      "path": "app/README.md",
+      "size": 393,
+      "sha256": "9ebbfd87eb79dfaf154830ed4471c6e8b0e6ae5d8388512a8d46079c962856ad"
+    },
+    {
+      "path": "app/gate.py",
+      "size": 9514,
+      "sha256": "18f6f9ff7e77a4def9bb03fca8ca49b84a4d9eb1eab820efa62b2934ab89d204"
+    },
+    {
+      "path": "app/kiro_ipc.py",
+      "size": 1464,
+      "sha256": "70d4e92149668048f8c059ed6819783cd13f1f48175f671fd9ee990077e03030"
+    },
+    {
+      "path": "app/policy.py",
+      "size": 7384,
+      "sha256": "1f724ed14f847a97a3d0751373a486d1e3fee7884562fac3b5e9ebb4d08e7a21"
+    },
+    {
+      "path": "app/route_pin.py",
+      "size": 3800,
+      "sha256": "355ffd5f400a1c8c91097d49ecd71cd1a30f0a3f63119c2a25346b1b7e4e3797"
+    },
+    {
+      "path": "bin/README.md",
+      "size": 648,
+      "sha256": "1d7ba1f98f4e06d3592748bdd17b36986e1286087cd585ef63bcdccf73419809"
+    },
+    {
+      "path": "config.example.json",
+      "size": 344,
+      "sha256": "6234dbd6d75a2f706d21aebede5813b20bc79322b20bb58afa9c642efae23909"
+    },
+    {
+      "path": "docs/DNS_ACCEPTANCE.md",
+      "size": 1936,
+      "sha256": "93f532f86ffb3eb17eda42558690f96826fe201022ec6c6351cd88a999031f40"
+    },
+    {
+      "path": "docs/LEGACY_RUNTIME.md",
+      "size": 1269,
+      "sha256": "b157945dd9fdfe0d69e68caacd5ed01e674ba4c8be590dbedacff45b27717af8"
+    },
+    {
+      "path": "docs/NATIVE_BACKLOG.md",
+      "size": 1868,
+      "sha256": "a1b3d7d088a6fdac2f639979c1ae53e2f1449e2591d7d2bc78714ec51790f355"
+    },
+    {
+      "path": "docs/REVIEW_STATUS_2026-11-07.md",
+      "size": 2947,
+      "sha256": "a120935504f133638604a06a58c25ca90beca201bbc0d56526b27261e1cec5e8"
+    },
+    {
+      "path": "docs/VERIFY_AND_BACKLOG.md",
+      "size": 1523,
+      "sha256": "8037dc3f3073f1a02c9d53d5c54d5a25c6b5f1761418d26c76752b957ead3c81"
+    },
+    {
+      "path": "docs/legacy_KiroWfp.cpp",
+      "size": 10520,
+      "sha256": "a3ff843a18f3a3101bf38f39fe54d52aaff818fb4bddce717cf6907dc8b26a19"
+    },
+    {
+      "path": "docs/legacy_wfp_guard.cpp",
+      "size": 8093,
+      "sha256": "7aee74bf649563dcfe1e6cfc5d67b46d700c5317282525329ab3cb777a165429"
+    },
+    {
+      "path": "legacy/README.md",
+      "size": 496,
+      "sha256": "5b92c445887b1e08a33ef42a4ae29d0730f885282a5fed2df7b0db71d3e33925"
+    },
+    {
+      "path": "legacy/Start-Lite.ps1",
+      "size": 17666,
+      "sha256": "9893389d01b6ab4e51a1226fd445e3492556f72c3313dbd134ce187d05d67260"
+    },
+    {
+      "path": "native/guard.hpp",
+      "size": 8953,
+      "sha256": "ea7daa93cfa2577e3c36b7abffdbed65e8d5064b859415bf8141302474e2c36f"
+    },
+    {
+      "path": "native/json.hpp",
+      "size": 953436,
+      "sha256": "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63"
+    },
+    {
+      "path": "native/policy.hpp",
+      "size": 13947,
+      "sha256": "8cc00dc08b2f9e8b029bb26cdc07ab4b52da00ed572a91a36af5b0393f108d30"
+    },
+    {
+      "path": "native/session.cpp",
+      "size": 24829,
+      "sha256": "9ab10e9c1cc3cfb451a7d652a96ef960d4a43c2ca979bdabad1fad8bcd79ea41"
+    },
+    {
+      "path": "native/watchdog.c",
+      "size": 3486,
+      "sha256": "e83db718a1450efa812d323156a57bf050e2d0c8688e896d5a228343d6c86c7b"
+    },
+    {
+      "path": "native/watchdog.h",
+      "size": 409,
+      "sha256": "3a010afa35aa3b7420f07293c8252500b816715d4130fa9df3d462156216db47"
+    },
+    {
+      "path": "tests/Run-NativeAcceptance.cmd",
+      "size": 165,
+      "sha256": "b539afe27dbfe3839a258a270eb892427e884b05d55cb7a6ac5f974d17ff4a8d"
+    },
+    {
+      "path": "tests/Run-NativeAcceptance.ps1",
+      "size": 9154,
+      "sha256": "6182d621eb67f7e267720ba34ee0c2185f7cb5030ff639c7a99004b2ba4c7f54"
+    },
+    {
+      "path": "tests/Run-WfpRegression.cmd",
+      "size": 1161,
+      "sha256": "603d0232c12c0f50adc76af05baf1795e97dae61b6d922060522d4fa121cd133"
+    },
+    {
+      "path": "tests/native_wfp_probe.cpp",
+      "size": 12590,
+      "sha256": "630c4e48158743392dd2dc09b640a5c2d349a141dd4022cde928785fccebcd10"
+    },
+    {
+      "path": "tests/test_gate_integration.py",
+      "size": 5901,
+      "sha256": "88aa9e90fa762f6a5feee4de20aea130667bf0e32ee9216723838ed8fa95d883"
+    },
+    {
+      "path": "tests/test_lite_session_contract.py",
+      "size": 2588,
+      "sha256": "0c4627c505e8350a39bcfbb584288962727f55623c48eb288ad920b0f123114f"
+    },
+    {
+      "path": "tests/test_native_hardening_contract.py",
+      "size": 4019,
+      "sha256": "de9a911cd6864d17936491990a719229f38416a1aaf2bf0e55963d121d538785"
+    },
+    {
+      "path": "tests/test_native_watchdog.py",
+      "size": 3949,
+      "sha256": "aa0cd0a6e851ebb2d5388a6fbf0f7bcad2307a5d992ec8ee4823f921a484f89f"
+    },
+    {
+      "path": "tests/test_policy.py",
+      "size": 5800,
+      "sha256": "52c00a0cbf354488ebe1ae5e74af1aaa3d45ef4c1a3a4650d6439eb66fc7a6be"
+    },
+    {
+      "path": "windows/Build-Native.ps1",
+      "size": 2767,
+      "sha256": "21db23a38a2bf5b5b33ff1a77cf400bb1ace4f7a6bf6ac58a5144cd4377f6157"
+    },
+    {
+      "path": "windows/Collect-MigrationEvidence.ps1",
+      "size": 2283,
+      "sha256": "e58d0ab0213aa8e1849913ecbd135b2863423c4d830ea4fc2c02636807c95952"
+    },
+    {
+      "path": "windows/Launch-Protected-Claude.vbs",
+      "size": 207,
+      "sha256": "1ac80c379e6e7ebf530d84d7662ec4b28a7636b86118d1c2a0a424b8e5d2be07"
+    },
+    {
+      "path": "windows/Launch-Protected-Kiro.vbs",
+      "size": 205,
+      "sha256": "bb7bedab57507b0308d1e749585b6e12986d974bf573808524b162d73908dafb"
+    },
+    {
+      "path": "windows/Lite-Hidden-TaskHost.vbs",
+      "size": 493,
+      "sha256": "1e936d237364f662207f694bca5d8f3acf7c9fc46a0f8e5707fd89d5f3bf6fec"
+    },
+    {
+      "path": "windows/Read-WfpDiagnostic.ps1",
+      "size": 5359,
+      "sha256": "af11f50009ba8e5646267117d07e23c798bf787a1c8abb2ccd94f9e25c3ed3a5"
+    },
+    {
+      "path": "windows/Verify-NativeTasks.ps1",
+      "size": 2771,
+      "sha256": "8b4fd1a5e5ec3c00a8a1677688ef03a48fd60d01d8416c4acca52369a4c10e67"
+    },
+    {
+      "path": "windows/Wfp-Control.ps1",
+      "size": 5951,
+      "sha256": "29b0d1c1d9e013690efd1809b6125c01988ba538477fc254c5d820960e17bd87"
+    }
+  ]
+}

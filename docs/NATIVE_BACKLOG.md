@@ -1,27 +1,24 @@
-# Native candidate — prioritized backlog
+# Native release checklist
 
-## P0 — before any replacement
-
-- [ ] Reconcile archive generation: native C++ runtime, legacy Python files, launchers, documentation, and binaries must not be mixed ambiguously.
-- [ ] Rebuild `AISLiteNative.exe` and `AISLiteWatchdog.exe` from exact checked-in source on the target Windows toolchain; record compiler/version/flags and SHA-256.
-- [ ] Run elevated native acceptance and retain an immutable report.
-- [ ] Verify lock-before-kill ordering for manager hang, crash, watchdog helper timeout, and UAC/elevation denial.
-- [ ] Validate FlClash listener PID ownership, approved egress, and failure transitions.
-- [ ] Validate process-scoped WFP rules against real client binaries and descendants, including IPv6 and DNS paths.
-- [ ] Prove simultaneous Claude + Kiro working set is below 20,000,000 bytes.
-- [ ] Perform rollback rehearsal and record prior/candidate hashes.
+## P0 — before replacement
+- [ ] Rebuild `AISLiteNative.next.exe` and `AISLiteWatchdog.exe` from the reviewed source and record compiler/toolchain plus SHA-256.
+- [ ] Confirm the scheduled tasks launch `Lite-Hidden-TaskHost.vbs` and that the VBS launches the native executable directly (no resident PowerShell/Python).
+- [ ] Verify both persistent WFP emergency locks before testing.
+- [ ] Run 17 WFP regression probes for Claude and Kiro using the installed helper binaries.
+- [ ] Suspend the entire manager while ACTIVE; prove both WFP locks are restored within 8 seconds and before the protected process jobs terminate.
+- [ ] Repeat suspension while CLOSING and during partial unlock.
+- [ ] Test Windows DNS Client delegation with packet capture; test FlClash TUN `strict-route`, DNS hijack, stop/pause/DIRECT transitions.
+- [ ] Test external IPv6, UDP, TCP DNS, and DoH bypass.
+- [ ] Verify simultaneous Claude and Kiro windows plus Kiro gateway readiness.
+- [ ] Record sampled combined working set and manager/watchdog lifetime high-water sum; require both below 20,000,000 bytes.
+- [ ] Record old/new manager and watchdog hashes, perform rollback rehearsal, then decide whether to replace.
 
 ## P1 — reliability
-
-- [ ] 30+ startup/shutdown cycles and 5+ reboots.
-- [ ] 8-hour concurrent-session soak test.
-- [ ] Test stale/corrupt request state, duplicate launch requests, and PID reuse.
-- [ ] Test watchdog helper hangs and partial WFP-lock failures.
-- [ ] Test FlClash restart, controller outage, node switch, and DIRECT route transition.
+- [ ] 30 startup/shutdown cycles, 5 reboots, and an 8-hour concurrent-session soak.
+- [ ] Test PID reuse, duplicate launch requests, stale/corrupt IPC, FlClash restart, controller outage, node switch, and helper timeout.
+- [ ] Verify all reports, logs, runtime state, and backups stay under the project root.
 
 ## P2 — packaging
-
-- [ ] Separate native release package from archived Python prototype.
-- [ ] Generate a source-to-binary build manifest.
-- [ ] Ensure `private/`, `runtime/`, `logs/`, `reports/`, bytecode, and machine-specific manifests are excluded by default.
-- [ ] Add a clean-machine setup and uninstall/rollback guide.
+- [ ] Move legacy Python/PowerShell resident prototype out of the active runtime path or clearly quarantine it.
+- [ ] Add a reproducible build script and source-to-binary manifest.
+- [ ] Keep `private/`, `runtime/`, `logs/`, `reports/`, and all compiled executables out of source control.

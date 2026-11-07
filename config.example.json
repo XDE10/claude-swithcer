@@ -1,0 +1,12 @@
+{
+  "proxy_port": 17892,
+  "controller_port": 9090,
+  "gateway_port": 17891,
+  "approved_ip": "203.0.113.20",
+  "approved_node": "REPLACE_WITH_APPROVED_NODE",
+  "controller_secret": "REPLACE_WITH_PRIVATE_SECRET",
+  "claude_exe": "",
+  "kiro_exe": "",
+  "require_tun": true,
+  "flclash_config_file": "REPLACE_WITH_EFFECTIVE_FLCLASH_YAML_PATH"
+}

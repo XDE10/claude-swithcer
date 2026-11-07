@@ -1,19 +1,22 @@
-# Machine-local secrets and configuration
+# Machine-specific secrets, process identity manifests and local configuration
 private/
-runtime/
-logs/
-reports/
 *.local.json
 *.secret
 *.pem
 *.key
 
-# Generated binaries and build output
-bin/
-*.exe
-*.dll
+# Runtime state and diagnostics stay inside the project but are not versioned
+runtime/
+logs/
+reports/
+backups/
+
+# Build outputs and caches
+bin/*.exe
+bin/*.dll
+bin/*.pdb
+tests/*.exe
 *.obj
-*.pdb
 *.ilk
 *.pyc
 __pycache__/

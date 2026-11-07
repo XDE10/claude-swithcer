@@ -1,61 +1,33 @@
-# Review and verification status — 2026-11-07
+# Native Lite — 2026-11-07 review and patch record
 
-## Input examined
+## User's requirements preserved
+- Native C++ session manager; no resident Python or PowerShell.
+- Keep Claude and Kiro installed and protected by their existing WFP rules.
+- Keep FlClash as the sole proxy path.
+- Keep all generated logs/reports/backups under the project root.
+- Strict combined Lite working-set target: less than 20,000,000 bytes.
+- Do not replace the installed version until Windows acceptance passes and rollback is proven.
 
-`AI_Switcher_Lite_FlClashOnly(1).zip`, 97 archive entries.
+## Source-level defects fixed in this patch
+- Watchdog used a 90-second stale-heartbeat timeout for every non-ACTIVE phase, including CLOSING. A manager suspended during cleanup could therefore leave a 90-second failover window. It now uses 8 seconds outside STARTUP.
+- Manager switched the watchdog to ACTIVE only after both WFP scopes had been unlocked. It now switches to ACTIVE before the first unlock, covering partial-unlock failure/hang.
+- Watchdog previously terminated the manager early in non-ACTIVE recovery before applying both locks. It now applies both WFP locks first, then terminates the manager so its job objects close and kill protected clients.
+- Acceptance script now logs old/candidate manager and watchdog SHA-256 values; requires both Kiro's GUI window and local gateway listener; and evaluates the greater of sampled combined working set and the manager/watchdog lifetime high-water sum.
 
-The archive mixes artifacts from different implementation generations:
-- Native C++ sources and native executables (`AISLiteNative`, `AISLiteWatchdog`, WFP helpers).
-- Older Python gate/policy code and PowerShell launcher scripts.
-- Documentation that still describes the Python gate as the current runtime.
-- Machine-specific `private/` files, runtime state, logs, reports, and Python bytecode.
+## Tests run on review host
+`python -m pytest -q`: **37 passed, 1 skipped**. The skipped test requires Windows and does not validate WFP or native process control on this host.
 
-This mismatch is a release-blocking packaging defect. Do not run the old Python launcher as proof of the native architecture, and do not assume every included executable corresponds to the included C++ source.
+Five new platform-independent contract tests assert the failover ordering and acceptance gates. They do not replace Windows integration testing.
 
-## Review-host test result
+## Not completed
+- No native Windows rebuild was possible in this review environment. A guarded source-apply script was added; it verifies the native task entry points, backs up changed files under `backups/`, quarantines obsolete active-path launchers, and explicitly does not replace EXEs or modify WFP.
+- No real Windows DNS Client / DNS delegation capture was run.
+- No whole-manager suspension test against the actual installed WFP helpers was run.
+- No candidate replacement was performed.
+- No post-reboot or rollback rehearsal was completed.
 
-Command: `python -m pytest -q`
+## Critical DNS note
+The archived WFP regression only tests app-scoped filters. It does not test the Windows DNS Client service, which can perform DNS on behalf of applications. Therefore the 17 WFP checks cannot be used to claim DNS leak prevention. The target Windows host must test FlClash TUN `strict-route`, DNS hijack coverage, and actual outbound DNS packets with FlClash stopped, paused, and in DIRECT mode.
 
-Result: **28 passed, 1 skipped** (3.60 seconds).
-
-The skipped test is guarded by `os.name == "nt"` and therefore did not exercise the watchdog on this non-Windows review host. The test result does not validate WFP, process containment, UAC, FlClash integration, or Windows replacement.
-
-## Historical evidence found in the archive
-
-- `reports/native-wfp-regression.log` records 17 named isolated WFP checks passing for Claude and 17 for Kiro. This is historical evidence only; it was not rerun in this review.
-- `reports/migration/latest.json` records `CUTOVER_FAILED`, step `VERIFY_LISTENER_OWNER`, because port 17892 was not owned by the FlClash controller process. It says rollback was `RESTORED`.
-- The archive includes `AISLiteNative.next.exe` and `AISLiteWatchdog.exe`, and an acceptance script intended to stage the candidate, sample memory, run isolated WFP tests, suspend the manager, check watchdog recovery, and restore the prior executable on failure.
-- No `native-acceptance.log` showing PASS, final installed executable hash, or successful replacement record was found.
-
-## Security handling
-
-Excluded from the review export and must remain untracked:
-- `private/config.json`
-- `private/*manifest*.txt`
-- `private/flclash-listener-preview.yaml`
-- `runtime/`
-- `logs/`
-- machine-specific migration and diagnostic output
-- `.exe`, `.pyc`, and generated binaries
-
-The private configuration and manifests are machine-specific. Do not copy them to GitHub, even though the target repository is private.
-
-## Required target-host actions
-
-1. Confirm the previous Administrator PowerShell acceptance window did not remain pending. The conversation record ends before the Enter action and before any acceptance result.
-2. Inspect the current running version and confirm both persistent WFP emergency locks before changing anything.
-3. Run native acceptance from elevated PowerShell only after saving work and closing Claude/Kiro.
-4. Require all of the following before accepting the candidate:
-   - Candidate and watchdog executable hashes recorded.
-   - Both WFP locks independently verified.
-   - Both clients launch and function through the approved FlClash path.
-   - 17 isolated WFP regression checks pass.
-   - Whole-manager suspension is recovered by the independent watchdog.
-   - Both clients and their process groups are terminated only after WFP locks are confirmed.
-   - Combined sampled working set remains strictly below 20,000,000 bytes.
-   - Final report says PASS and rollback is not invoked.
-5. If any check fails, retain the prior executable and verify both WFP locks. Never remove prior-version or rollback material on a failed/ambiguous run.
-
-## Current verdict
-
-**NOT READY FOR VERSION REPLACEMENT.** The supplied archive does not prove that native acceptance ran to completion. Local unit/static tests pass, but Windows-only and live network safety properties remain unverified.
+## Secret rotation
+The supplied archive included `private/config.json` with a controller secret. It was excluded from GitHub. Rotate the FlClash controller secret on the local machine and regenerate the private config before any further use.
