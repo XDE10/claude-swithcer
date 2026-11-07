@@ -50,6 +50,8 @@ function Get-ReviewedSourceBytes([string]$RelativePath) {
     installedProject = $root
     sourceHashChecks = 0
     baselineMeasurement = 'NOT_MEASURED'
+    protectedTasksStarted = @()
+    baselineSessionReady = $false
     sourceApplied = $false
     nativeBuild = 'NOT_RUN'
     productionBinaryReplaced = $false
@@ -132,6 +134,7 @@ try {
         if ($LASTEXITCODE -ne 0) {
             throw "Could not start protected scheduled task: $taskName. No source has been changed."
         }
+        $report.protectedTasksStarted += $taskName
         Write-Host "Started existing protected task: $taskName"
     }
 
@@ -155,6 +158,7 @@ try {
             "AISLiteNative=$($manager.Count), AISLiteWatchdog=$($watchdog.Count). " +
             "No source has been changed. Inspect the installed task actions and logs/native-lite.log.")
     }
+    $report.baselineSessionReady = $true
     Write-Host 'Protected baseline session ready: Claude + Kiro + AISLiteNative + AISLiteWatchdog.'
     Write-Host "Sampling the CURRENT installed version for $BaselineSeconds seconds before changing any source."
     $baselineStartedAt = Get-Date
