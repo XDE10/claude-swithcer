@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
-    [string]$ProjectRoot = 'D:\AI-Switcher',
+    [string]$ProjectRoot = 'D:\AI-Switcher\AI_Switcher_Lite_FlClashOnly',
     [ValidateRange(30,600)][int]$BaselineSeconds = 60,
     [switch]$SkipBuild
 )
