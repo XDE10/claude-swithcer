@@ -45,7 +45,8 @@ function Get-CanonicalUtf8Bytes([string]$Path) {
     } catch {
         throw "Reviewed source is not valid UTF-8: $Path"
     }
-    $canonicalText = [regex]::Replace($sourceText, "`r`n?", "`n")
+    # Use literal CR/LF strings here; PowerShell backticks are string escapes, not regex escapes.
+    $canonicalText = $sourceText.Replace("`r`n", "`n").Replace("`r", "`n")
     return ,([Text.UTF8Encoding]::new($false).GetBytes($canonicalText))
 }
 
