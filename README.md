@@ -16,8 +16,8 @@ This repository contains the reviewed native candidate and its source-level hard
 ## Protected automatic updates for Claude and Kiro (review candidate)
 
 The original scheduled-task shortcuts stay unchanged. The native task host
-now runs one **short-lived** Windows PowerShell 5.1 startup preflight before
-launching the existing C++ native manager. It does not stay resident.
+now runs one **short-lived** Windows PowerShell 5.1 startup preflight that
+creates the existing C++ native manager under the same cross-task mutex. It does not stay resident.
 
 On each protected launch, the preflight discovers the registered Claude Store
 package and current per-user Kiro installation, restores the SHA-pinned
@@ -94,7 +94,7 @@ user workflow.
 
 Do not commit `private/config.json`, process manifests, machine-specific paths, controller credentials, runtime state, reports/logs, or prebuilt EXEs. The uploaded archive contained a live FlClash controller secret; rotate that secret locally and regenerate `private/config.json` before the next deployment attempt.
 
-Legacy Python/PowerShell files in the supplied archive must be treated as historical tooling, not as the native runtime. `windows/Start-Lite.ps1` is explicitly not the approved native session entry point. The current native task host is `windows/Lite-Hidden-TaskHost.vbs`, which launches `bin/AISLiteNative.exe` directly.
+Legacy Python/PowerShell files in the supplied archive must be treated as historical tooling, not as the native runtime. `windows/Start-Lite.ps1` is explicitly not the approved native session entry point. The current task host `windows/Lite-Hidden-TaskHost.vbs` invokes the one-shot fail-closed reconciler, which creates `bin/AISLiteNative.exe` under the startup mutex.
 
 ## Current verdict
 
