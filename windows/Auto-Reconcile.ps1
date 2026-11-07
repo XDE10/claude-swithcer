@@ -64,7 +64,7 @@ function Exes([string]$Path) {
     if (!(Test-Path -LiteralPath $Path -PathType Container)){throw "Missing application directory: $Path"}
     $items=@(Get-ChildItem -LiteralPath $Path -Recurse -File -Filter '*.exe' -ErrorAction Stop)
     if ($items.Count -lt 1 -or $items.Count -gt 450){throw "Unexpected EXE count under: $Path"}
-    return ,@($items | ForEach-Object {$_.FullName})
+    return @($items | ForEach-Object {$_.FullName})
 }
 function Manifest([string]$Path,[string[]]$Discovered){
     $rows=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
