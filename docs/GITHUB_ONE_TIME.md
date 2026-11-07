@@ -41,8 +41,18 @@ if (@(git -C $checkout status --porcelain).Count -ne 0) {
 }
 git -C $checkout fetch origin $branch
 if ($LASTEXITCODE -ne 0) { throw 'Git fetch failed' }
-git -C $checkout switch $branch
-if ($LASTEXITCODE -ne 0) { throw 'Git branch switch failed' }
+
+git -C $checkout show-ref --verify --quiet "refs/heads/$branch"
+$localBranchExists = ($LASTEXITCODE -eq 0)
+if ($localBranchExists) {
+    git -C $checkout switch $branch
+    if ($LASTEXITCODE -ne 0) { throw 'Git branch switch failed' }
+}
+if (-not $localBranchExists) {
+    git -C $checkout switch --track -c $branch "origin/$branch"
+    if ($LASTEXITCODE -ne 0) { throw 'Creating tracking branch failed' }
+}
+
 git -C $checkout pull --ff-only origin $branch
 if ($LASTEXITCODE -ne 0) { throw 'Git pull failed' }
 
