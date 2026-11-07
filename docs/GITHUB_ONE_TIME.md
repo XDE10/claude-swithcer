@@ -13,6 +13,45 @@
 
 **重要：不能只把旧文件夹重命名或复制到新路径就直接启动。** 当前 Windows 计划任务动作、WFP manifest 中的可执行文件绝对路径、`private/config.json` 中的 FlClash 配置与应用 EXE 路径，都可能仍指向旧目录。必须先做路径盘点，再迁移/重建这些绑定并逐项验证。不要在这一步删除旧目录，也不要先解锁 WFP 规则。若任务或 manifest 仍引用旧路径，准备脚本会停止；这是预期的 fail-closed 行为。
 
+## 先完成目录迁移盘点（只读）
+
+在真正迁移到 D:\AI-Switcher 前，先运行新的只读盘点脚本。它会检查：
+- 目标目录是否已经存在、是否有内容；
+- private、bin、system 等目录及配置文件名；
+- JSON 配置的属性名和路径类字段（不会输出 controller secret/token/password）；
+- WFP manifest 中的应用身份路径及 WFP helper 的文件哈希；
+- 两个受保护计划任务的完整动作；
+- Claude/Kiro 的 MSIX、卸载注册表和当前进程路径；
+- 项目文本文件中对旧根目录的引用。
+
+它只写一份报告到旧项目的 reports\path-migration，不启动/结束应用，不修改任务，不调用 WFP helper，不修改防火墙，也不复制或删除文件。
+
+~~~powershell
+$ErrorActionPreference = 'Stop'
+$checkout = 'D:\AIS_Lite_Review\claude-swithcer'
+$project = 'D:\AIS_Lite_Review\AI_Switcher_Lite_FlClashOnly'
+$target = 'D:\AI-Switcher'
+$branch = 'directory-root-ai-switcher-2026-11-07'
+
+if (-not (Test-Path -LiteralPath (Join-Path $checkout '.git'))) {
+    throw "GitHub checkout not found: $checkout"
+}
+if (@(git -C $checkout status --porcelain).Count -ne 0) {
+    throw 'GitHub checkout has local changes. Inspect them before switching branches.'
+}
+git -C $checkout fetch origin $branch
+if ($LASTEXITCODE -ne 0) { throw 'Git fetch failed' }
+git -C $checkout switch $branch
+if ($LASTEXITCODE -ne 0) { throw 'Git branch switch failed' }
+git -C $checkout pull --ff-only origin $branch
+if ($LASTEXITCODE -ne 0) { throw 'Git pull failed' }
+
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $checkout 'windows\Collect-DirectoryMigrationInventory.ps1') -ProjectRoot $project -TargetRoot $target
+if ($LASTEXITCODE -ne 0) { throw 'Read-only migration inventory failed' }
+~~~
+
+把报告 JSON 的内容发回后，再生成正式迁移脚本。当前阶段不要移动旧目录、不要删除文件、不要修改任务或 WFP。
+
 ## Windows PowerShell：同步后只运行一次准备脚本
 
 不需要下载 ZIP，不需要手动修改 \`core.autocrlf\`，不需要删除 Git index，也不需要 \`git reset --hard\`。
