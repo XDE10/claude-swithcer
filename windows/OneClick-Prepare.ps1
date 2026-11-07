@@ -37,6 +37,18 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $reportPath = Join-Path $reportDir "github-once-$stamp.json"
 $stage = Join-Path $root ("runtime\github-once-$stamp-" + [guid]::NewGuid().ToString('N'))
 $archivePath = Join-Path $stage 'reviewed-source.zip'
+function Get-CanonicalUtf8Bytes([string]$Path) {
+    $rawBytes = [IO.File]::ReadAllBytes($Path)
+    $strictUtf8 = [Text.UTF8Encoding]::new($false, $true)
+    try {
+        $sourceText = $strictUtf8.GetString($rawBytes)
+    } catch {
+        throw "Reviewed source is not valid UTF-8: $Path"
+    }
+    $canonicalText = [regex]::Replace($sourceText, "`r`n?", "`n")
+    return ,([Text.UTF8Encoding]::new($false).GetBytes($canonicalText))
+}
+
 $report = [ordered]@{
     timeUtc = (Get-Date).ToUniversalTime().ToString('o')
     repoCommit = (& $git.Source -C $repoRoot rev-parse HEAD).Trim()
@@ -72,15 +84,7 @@ try {
         # The reviewed manifest is canonical UTF-8/LF, so normalize line endings
         # before checking byte length and SHA-256. This preserves content integrity
         # while avoiding false failures caused solely by the local Git setting.
-        $rawBytes = [IO.File]::ReadAllBytes($source)
-        $strictUtf8 = [Text.UTF8Encoding]::new($false, $true)
-        try {
-            $sourceText = $strictUtf8.GetString($rawBytes)
-        } catch {
-            throw "Reviewed source is not valid UTF-8: $relative"
-        }
-        $canonicalText = [regex]::Replace($sourceText, "`r`n?", "`n")
-        $canonicalBytes = [Text.UTF8Encoding]::new($false).GetBytes($canonicalText)
+        [byte[]]$canonicalBytes = Get-CanonicalUtf8Bytes $source
         $sha = [Security.Cryptography.SHA256]::Create()
         try {
             $hash = [BitConverter]::ToString($sha.ComputeHash($canonicalBytes)).Replace('-', '').ToLowerInvariant()
@@ -136,7 +140,8 @@ try {
         $source = Join-Path $repoRoot ($relative.Replace('/','\'))
         $dest = Join-Path $packageRoot ($relative.Replace('/','\'))
         New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
-        Copy-Item -LiteralPath $source -Destination $dest -Force
+        [byte[]]$canonicalBytes = Get-CanonicalUtf8Bytes $source
+        [IO.File]::WriteAllBytes($dest, $canonicalBytes)
     }
     Copy-Item -LiteralPath $manifestPath -Destination (Join-Path $packageRoot 'SOURCE_MANIFEST.json')
     Add-Type -AssemblyName System.IO.Compression.FileSystem
