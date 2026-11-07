@@ -110,7 +110,20 @@ try {
     if ($manager.Count -eq 0 -or $kiro.Count -eq 0) { $tasksToStart += 'Kiro' }
 
     foreach ($client in $tasksToStart) {
-        $taskName = "\AISLite-Protected-$client"
+        $taskName = "AISLite-Protected-$client"
+        $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        if ($null -eq $task -or [string]$task.State -eq 'Disabled') {
+            throw "Required protected scheduled task is missing or disabled: \$taskName. No source has been changed."
+        }
+        $expectedHost = [IO.Path]::GetFullPath((Join-Path $root 'windows\Lite-Hidden-TaskHost.vbs'))
+        $actionText = (@($task.Actions | ForEach-Object {
+            ([string]$_.Execute + ' ' + [string]$_.Arguments)
+        }) -join ' ')
+        if ($actionText.IndexOf($expectedHost, [StringComparison]::OrdinalIgnoreCase) -lt 0 -or
+            $actionText.IndexOf($client, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+            throw "Protected task does not target this installed project/client: \$taskName. No source has been changed."
+        }
+        $taskName = "\$taskName"
         & "$env:SystemRoot\System32\schtasks.exe" /Query /TN $taskName 2>&1 | Out-Host
         if ($LASTEXITCODE -ne 0) {
             throw "Required protected scheduled task is missing or unreadable: $taskName. No source has been changed."
