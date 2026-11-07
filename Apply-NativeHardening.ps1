@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory=$true)][ValidateScript({Test-Path -LiteralPath $_ -PathType Leaf})]
     [string]$PackageZip,
-    [string]$ProjectRoot = 'D:\AIS_Lite_Review\AI_Switcher_Lite_FlClashOnly'
+    [string]$ProjectRoot = 'D:\AI-Switcher\AI_Switcher_Lite_FlClashOnly'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
