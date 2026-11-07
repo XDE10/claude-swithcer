@@ -43,7 +43,7 @@ def test_kiro_ipc_reinstallation_is_pinned_and_install_local():
 
 
 def test_installer_leaves_binaries_and_firewall_intact():
-    assert "$files=@('windows\Auto-Reconcile.ps1','windows\Lite-Hidden-TaskHost.vbs','app\kiro_ipc.py')" in INSTALLER
+    assert "$files=@('windows\Auto-Reconcile.ps1','windows\Lite-Hidden-TaskHost.vbs','windows\Verify-NativeTasks.ps1','app\kiro_ipc.py')" in INSTALLER
     assert "Wfp $scope" not in INSTALLER
     assert "Get-ScheduledTask" in INSTALLER
     assert "Auto-Reconcile.ps1" in INSTALLER
