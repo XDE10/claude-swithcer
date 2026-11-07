@@ -51,7 +51,11 @@ function Write-Changed([string]$Path,[string]$Value) {
     $temp="$Path.tmp-$([guid]::NewGuid().ToString('N'))"
     try {
         [IO.File]::WriteAllText($temp,$Value,[Text.UTF8Encoding]::new($false))
-        if (Test-Path -LiteralPath $Path){[IO.File]::Replace($temp,$Path,$null,$true)}
+        if (Test-Path -LiteralPath $Path){
+            $onVolumeBackup="$temp.previous"
+            [IO.File]::Replace($temp,$Path,$onVolumeBackup,$true)
+            Remove-Item -LiteralPath $onVolumeBackup -Force -ErrorAction SilentlyContinue
+        }
         else {[IO.File]::Move($temp,$Path)}
     } finally {if(Test-Path -LiteralPath $temp){Remove-Item -LiteralPath $temp -Force}}
     return $true
