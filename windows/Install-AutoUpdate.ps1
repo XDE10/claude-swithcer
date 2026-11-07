@@ -52,7 +52,11 @@ try{
         $temp="$dest.stage-$([guid]::NewGuid().ToString('N'))"
         try{
             Copy-Item -LiteralPath $source -Destination $temp -Force
-            if(Test-Path -LiteralPath $dest){[IO.File]::Replace($temp,$dest,$null,$true)}
+            if(Test-Path -LiteralPath $dest){
+                $onVolumeBackup="$temp.previous"
+                [IO.File]::Replace($temp,$dest,$onVolumeBackup,$true)
+                Remove-Item -LiteralPath $onVolumeBackup -Force -ErrorAction SilentlyContinue
+            }
             else{[IO.File]::Move($temp,$dest)}
         }finally{if(Test-Path -LiteralPath $temp){Remove-Item -LiteralPath $temp -Force}}
         if((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $dest).Hash){throw "Install hash mismatch: $rel"}
