@@ -86,7 +86,17 @@ try {
     $config=Join-Path $root 'private\config.json'
     File $config
     $settings=Get-Content -LiteralPath $config -Encoding UTF8 -Raw | ConvertFrom-Json
-    if(@(Get-Process AISLiteNative -ErrorAction SilentlyContinue).Count -gt 0) {
+    $nativeExe=Join-Path $root 'bin\AISLiteNative.exe'
+    $activeNative=@(Get-Process AISLiteNative -ErrorAction SilentlyContinue)
+    if($activeNative.Count -gt 0) {
+        # Do not mistake a different install's manager for this protected session.
+        foreach($process in $activeNative){
+            try {$processPath=$process.Path} catch {throw 'Cannot verify active native executable'}
+            if([string]::IsNullOrEmpty($processPath) -or
+               ![IO.Path]::GetFullPath($processPath).Equals([IO.Path]::GetFullPath($nativeExe),[StringComparison]::OrdinalIgnoreCase)){
+                throw 'Unexpected AISLiteNative process; refusing unsynchronized launch'
+            }
+        }
         # Never rewrite WFP identities while the active native session has them unlocked.
         $report.status='ACTIVE_SESSION_UNCHANGED'
     } else {
@@ -169,6 +179,11 @@ try {
         }
         $report.status='READY_LOCKED'
     }
+    # Keep the startup mutex until the native process has actually been created.
+    # Otherwise simultaneous Claude/Kiro task invocations can race with WFP edits.
+    $launched=Start-Process -FilePath $nativeExe -ArgumentList $Client -WindowStyle Hidden -PassThru -ErrorAction Stop
+    if($null -eq $launched -or $launched.Id -le 0){throw 'Native manager process creation failed'}
+    $report.nativePid=$launched.Id
 } catch {
     $report.error=$_.Exception.Message
     $report.status='FAILED'
