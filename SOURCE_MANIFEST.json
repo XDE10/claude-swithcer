@@ -148,8 +148,8 @@
     },
     {
       "path": "README.md",
-      "size": 8391,
-      "sha256": "562897e05cd01196c1f0ee0577188b22dbcc3d6ee516fef2fe183b0531dcaea1"
+      "size": 8469,
+      "sha256": "0a15b9e09a4c7f835d40ffcb3fbeba0ea419273f5bff23053f01f22785ea7851"
     },
     {
       "path": "tests/native_wfp_probe.cpp",
@@ -173,8 +173,8 @@
     },
     {
       "path": "tests/test_auto_update_contract.py",
-      "size": 2319,
-      "sha256": "03e6842309ecbf3d3e9de69a7fdf4855318d6150df2d23191ece23892d153ad9"
+      "size": 2441,
+      "sha256": "2a5b7acbca873192cda94fed92e3a5a2c6d1103946e246e8c338ed04a010419d"
     },
     {
       "path": "tests/test_gate_integration.py",
@@ -202,9 +202,14 @@
       "sha256": "52c00a0cbf354488ebe1ae5e74af1aaa3d45ef4c1a3a4650d6439eb66fc7a6be"
     },
     {
+      "path": "tests/Test-AutoReconcile-Functions.ps1",
+      "size": 2641,
+      "sha256": "e16e8352c363166eefdd2fd733c03503560121fe888803d7494b801aaed71f3d"
+    },
+    {
       "path": "windows/Auto-Reconcile.ps1",
-      "size": 10521,
-      "sha256": "a698fbfc912b2437eac17288f5b39eb371c3266bcb6fd0f0d5b4728ec049c4b8"
+      "size": 11724,
+      "sha256": "c0e1ba91b7592c0fa1ddbacfbaaeb1cf307fb207cad8cc813be41fc3964b4904"
     },
     {
       "path": "windows/Build-Native.ps1",
@@ -218,8 +223,8 @@
     },
     {
       "path": "windows/Install-AutoUpdate.ps1",
-      "size": 5593,
-      "sha256": "631df43205096a0c779fd6b1677a39ada95bd87d3e5a52c291ef50ea9bbc52cc"
+      "size": 5958,
+      "sha256": "0927f6faffa7c55e7bcf2b73d32b727dce4ae64435dbda6d49d9fbedfddaae8d"
     },
     {
       "path": "windows/Launch-Protected-Claude.vbs",
@@ -233,8 +238,8 @@
     },
     {
       "path": "windows/Lite-Hidden-TaskHost.vbs",
-      "size": 1197,
-      "sha256": "850fc635a86b38c9cc20131555b1c1644146affc8b144c09f85ccbc199a17783"
+      "size": 922,
+      "sha256": "16ba94b3c0f53fe0eb77b94dfcd395ea66073f7bd6cd100226bd54b7a3f49b01"
     },
     {
       "path": "windows/Read-WfpDiagnostic.ps1",
@@ -243,8 +248,8 @@
     },
     {
       "path": "windows/Verify-NativeTasks.ps1",
-      "size": 3613,
-      "sha256": "6729c394cda80c8675374f2ee5e7b243945adc50e2963c096dfcb130e2e636ed"
+      "size": 3959,
+      "sha256": "39f971b7f481e4cf4015df3f2c73201758cff942806dd1a8b8d48db7501671b0"
     },
     {
       "path": "windows/Wfp-Control.ps1",
