@@ -4,7 +4,7 @@
     {
       "path": ".gitignore",
       "size": 363,
-      "sha256": "334f04601eb7de7f5c5b52e83c67e2c3708885c107c824daaefa7624cbbb68d7"
+      "sha256": "6cde6e1254c190f2a411047166efad07ab6ffbf12e24e6b1b392cfe851037f41"
     },
     {
       "path": "Apply-NativeHardening.ps1",
