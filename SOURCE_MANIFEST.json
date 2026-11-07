@@ -2,44 +2,14 @@
   "generated": "2026-11-07T04:41:49.852271+00:00",
   "files": [
     {
+      "path": ".gitattributes",
+      "size": 19,
+      "sha256": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c"
+    },
+    {
       "path": ".gitignore",
       "size": 363,
       "sha256": "334f04601eb7de7f5c5b52e83c67e2c3708885c107c824daaefa7624cbbb68d7"
-    },
-    {
-      "path": "Apply-NativeHardening.ps1",
-      "size": 9660,
-      "sha256": "30896d1c995c3cc799390eda5756b2c297b1c457c56585f1b1e46e8cfc6140ca"
-    },
-    {
-      "path": "Open-Claude.cmd",
-      "size": 109,
-      "sha256": "eefb49205eafc2e6a22e51457d907ce210c4ddb96dec219df0143af791b4e090"
-    },
-    {
-      "path": "Open-Kiro.cmd",
-      "size": 107,
-      "sha256": "29f2993947158af4dd3483e3e78cdf1624092daa9c533bb69c1d68c69f060d26"
-    },
-    {
-      "path": "Publish-ReviewedSource.ps1",
-      "size": 6859,
-      "sha256": "59d14d9fa7eb7a6a7f0280a01bde667c8750f9cc2952f2cf11e21c546c318cc1"
-    },
-    {
-      "path": "README-简版.txt",
-      "size": 1244,
-      "sha256": "37af3fe0a21a27de8cc12626032c6edd8e1ed989304164083a323f228dc5cfe1"
-    },
-    {
-      "path": "README.md",
-      "size": 6207,
-      "sha256": "382732b3a3c1a8ba1d2cce2e385e0d1834dedec9af0f25d4befa1884a5772c4b"
-    },
-    {
-      "path": "app/README.md",
-      "size": 393,
-      "sha256": "9ebbfd87eb79dfaf154830ed4471c6e8b0e6ae5d8388512a8d46079c962856ad"
     },
     {
       "path": "app/gate.py",
@@ -57,9 +27,19 @@
       "sha256": "1f724ed14f847a97a3d0751373a486d1e3fee7884562fac3b5e9ebb4d08e7a21"
     },
     {
+      "path": "app/README.md",
+      "size": 393,
+      "sha256": "9ebbfd87eb79dfaf154830ed4471c6e8b0e6ae5d8388512a8d46079c962856ad"
+    },
+    {
       "path": "app/route_pin.py",
       "size": 3800,
       "sha256": "355ffd5f400a1c8c91097d49ecd71cd1a30f0a3f63119c2a25346b1b7e4e3797"
+    },
+    {
+      "path": "Apply-NativeHardening.ps1",
+      "size": 9660,
+      "sha256": "30896d1c995c3cc799390eda5756b2c297b1c457c56585f1b1e46e8cfc6140ca"
     },
     {
       "path": "bin/README.md",
@@ -77,9 +57,19 @@
       "sha256": "93f532f86ffb3eb17eda42558690f96826fe201022ec6c6351cd88a999031f40"
     },
     {
+      "path": "docs/legacy_KiroWfp.cpp",
+      "size": 10520,
+      "sha256": "a3ff843a18f3a3101bf38f39fe54d52aaff818fb4bddce717cf6907dc8b26a19"
+    },
+    {
       "path": "docs/LEGACY_RUNTIME.md",
       "size": 1269,
       "sha256": "b157945dd9fdfe0d69e68caacd5ed01e674ba4c8be590dbedacff45b27717af8"
+    },
+    {
+      "path": "docs/legacy_wfp_guard.cpp",
+      "size": 8093,
+      "sha256": "7aee74bf649563dcfe1e6cfc5d67b46d700c5317282525329ab3cb777a165429"
     },
     {
       "path": "docs/NATIVE_BACKLOG.md",
@@ -95,16 +85,6 @@
       "path": "docs/VERIFY_AND_BACKLOG.md",
       "size": 1523,
       "sha256": "8037dc3f3073f1a02c9d53d5c54d5a25c6b5f1761418d26c76752b957ead3c81"
-    },
-    {
-      "path": "docs/legacy_KiroWfp.cpp",
-      "size": 10520,
-      "sha256": "a3ff843a18f3a3101bf38f39fe54d52aaff818fb4bddce717cf6907dc8b26a19"
-    },
-    {
-      "path": "docs/legacy_wfp_guard.cpp",
-      "size": 8093,
-      "sha256": "7aee74bf649563dcfe1e6cfc5d67b46d700c5317282525329ab3cb777a165429"
     },
     {
       "path": "legacy/README.md",
@@ -147,6 +127,36 @@
       "sha256": "3a010afa35aa3b7420f07293c8252500b816715d4130fa9df3d462156216db47"
     },
     {
+      "path": "Open-Claude.cmd",
+      "size": 109,
+      "sha256": "eefb49205eafc2e6a22e51457d907ce210c4ddb96dec219df0143af791b4e090"
+    },
+    {
+      "path": "Open-Kiro.cmd",
+      "size": 107,
+      "sha256": "29f2993947158af4dd3483e3e78cdf1624092daa9c533bb69c1d68c69f060d26"
+    },
+    {
+      "path": "Publish-ReviewedSource.ps1",
+      "size": 6859,
+      "sha256": "59d14d9fa7eb7a6a7f0280a01bde667c8750f9cc2952f2cf11e21c546c318cc1"
+    },
+    {
+      "path": "README-简版.txt",
+      "size": 1244,
+      "sha256": "37af3fe0a21a27de8cc12626032c6edd8e1ed989304164083a323f228dc5cfe1"
+    },
+    {
+      "path": "README.md",
+      "size": 6207,
+      "sha256": "382732b3a3c1a8ba1d2cce2e385e0d1834dedec9af0f25d4befa1884a5772c4b"
+    },
+    {
+      "path": "tests/native_wfp_probe.cpp",
+      "size": 12590,
+      "sha256": "630c4e48158743392dd2dc09b640a5c2d349a141dd4022cde928785fccebcd10"
+    },
+    {
       "path": "tests/Run-NativeAcceptance.cmd",
       "size": 165,
       "sha256": "b539afe27dbfe3839a258a270eb892427e884b05d55cb7a6ac5f974d17ff4a8d"
@@ -160,11 +170,6 @@
       "path": "tests/Run-WfpRegression.cmd",
       "size": 1161,
       "sha256": "603d0232c12c0f50adc76af05baf1795e97dae61b6d922060522d4fa121cd133"
-    },
-    {
-      "path": "tests/native_wfp_probe.cpp",
-      "size": 12590,
-      "sha256": "630c4e48158743392dd2dc09b640a5c2d349a141dd4022cde928785fccebcd10"
     },
     {
       "path": "tests/test_gate_integration.py",
