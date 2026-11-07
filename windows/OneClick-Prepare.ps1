@@ -60,7 +60,7 @@ try {
     if ($items.Count -lt 40) { throw 'Reviewed source manifest unexpectedly incomplete.' }
     foreach ($item in $items) {
         $relative = [string]$item.path
-        if ($relative -notmatch '^[A-Za-z0-9_.\-/]+$' -or
+        if ($relative -notmatch '^[\p{L}\p{N}_./-]+$' -or
             $relative -match '(^|/)\.\.?(\/|$)' -or
             $relative -match '(^|/)(private|runtime|logs|reports|backups|\.git)(/|$)' -or
             $relative -match '(?i)\.(exe|dll|pyc|pdb|key|pem|secret)$') {
@@ -82,7 +82,7 @@ try {
     $kiro = @(Get-Process KiroCrew -ErrorAction SilentlyContinue)
     if ($claude.Count -gt 0 -and $kiro.Count -gt 0) {
         Write-Host "Sampling the CURRENT installed version for $BaselineSeconds seconds before changing any source."
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'windows\Measure-LiteMemory.ps1') -Label baseline -Seconds $BaselineSeconds
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'windows\Measure-LiteMemory.ps1') -Label baseline -Seconds $BaselineSeconds -ReportRoot $root
         $report.baselineMeasurement = if ($LASTEXITCODE -eq 0) { 'RECORDED' } else { 'FAILED_OR_INCONCLUSIVE' }
     }
     if (@(Get-Process AISLiteNative,AISLiteWatchdog,Claude,KiroCrew -ErrorAction SilentlyContinue).Count -gt 0) {
