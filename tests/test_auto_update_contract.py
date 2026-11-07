@@ -11,10 +11,12 @@ INSTALLER = (ROOT / "windows/Install-AutoUpdate.ps1").read_text(encoding="utf-8-
 
 
 def test_preflight_is_synchronous_before_native_launch():
-    assert HOST.index("Auto-Reconcile.ps1") < HOST.index("AISLiteNative.exe")
+    assert "Auto-Reconcile.ps1" in HOST
     assert "shell.Run(command, 0, True)" in HOST
-    assert "If rc <> 0 Then WScript.Quit rc" in HOST
-    assert "shell.Run(command, 0, False)" in HOST
+    assert "WScript.Quit rc" in HOST
+    assert "AISLiteNative.exe" not in HOST
+    assert RECONCILER.index("READY_LOCKED") < RECONCILER.index("Start-Process -FilePath $nativeExe")
+    assert "Global\\AISLiteNative-AutoReconcile" in RECONCILER
 
 
 def test_reconciler_does_not_bypass_protection():
@@ -29,7 +31,7 @@ def test_reconciler_does_not_bypass_protection():
     assert "ACTIVE_SESSION_UNCHANGED" in RECONCILER
     assert "exit 1" in RECONCILER
     assert "Wfp $scope @('unlock')" not in RECONCILER
-    assert "Start-Process" not in RECONCILER
+    assert "Start-Process -FilePath $kiroExe" not in RECONCILER
 
 
 def test_kiro_ipc_reinstallation_is_pinned_and_install_local():
