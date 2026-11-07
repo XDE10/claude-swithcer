@@ -8,6 +8,7 @@ on:
       - 'windows/Install-AutoUpdate.ps1'
       - 'windows/Lite-Hidden-TaskHost.vbs'
       - 'tests/test_auto_update_contract.py'
+      - 'tests/Test-AutoReconcile-Functions.ps1'
       - '.github/workflows/auto-update-windows.yml'
   pull_request:
     paths:
@@ -15,6 +16,7 @@ on:
       - 'windows/Install-AutoUpdate.ps1'
       - 'windows/Lite-Hidden-TaskHost.vbs'
       - 'tests/test_auto_update_contract.py'
+      - 'tests/Test-AutoReconcile-Functions.ps1'
 jobs:
   windows-powershell5:
     runs-on: windows-latest
@@ -33,6 +35,10 @@ jobs:
             }
             Write-Host "Parsed: $file"
           }
+      - name: Exercise manifest repair, backup and idempotence on Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          & ./tests/Test-AutoReconcile-Functions.ps1
       - name: Run auto-update source contracts
         shell: pwsh
         run: |
