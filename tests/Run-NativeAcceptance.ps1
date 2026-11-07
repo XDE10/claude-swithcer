@@ -67,6 +67,16 @@ if (-not (Test-Path -LiteralPath $candidate) -or
     -not (Test-Path -LiteralPath $watchdog)) {
     throw 'The staged native manager/watchdog build or current rollback binary is missing.'
 }
+$baselineFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'reports\memory') -Filter 'baseline-*.json' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
+if ($baselineFiles.Count -eq 0) {
+    throw 'A measured old-version baseline is required. Run windows\OneClick-Prepare.ps1 with both Claude and Kiro open first.'
+}
+$baselineData = Get-Content -LiteralPath $baselineFiles[0].FullName -Raw | ConvertFrom-Json
+if ($baselineData.result -notin @('SAMPLED_BELOW_LIMIT_NOT_FULL_ACCEPTANCE','OVER_LIMIT_OR_CONSERVATIVE_BOUND') -or
+    $null -eq $baselineData.gateFigureBytes -or [long]$baselineData.gateFigureBytes -le 0) {
+    throw "The saved old-version baseline is inconclusive ($($baselineData.result))."
+}
+$baselineBytes = [long]$baselineData.gateFigureBytes
 if (Get-Process AISLiteNative,AISLiteWatchdog,Claude,KiroCrew -ErrorAction SilentlyContinue) {
     Write-Host 'Save your work, exit Claude and Kiro, then press Enter. This test opens fresh windows and deliberately closes them.'
     [void](Read-Host)
@@ -109,7 +119,8 @@ try {
         return [bool]($gateway -and $window)
     })) { throw 'Kiro application window and gateway did not both open.' }
     Write-Result 'Kiro application window and gateway opened.'
-    [void](Wait-Until 20 {
+    Write-Host 'For the next 60 seconds, use Claude and Kiro normally. The candidate memory sample will run for the full minute.'
+    [void](Wait-Until 60 {
         Measure-Lite
         if (-not (Get-Process AISLiteNative -ErrorAction SilentlyContinue) -or
             -not (Get-Process AISLiteWatchdog -ErrorAction SilentlyContinue)) {
@@ -154,6 +165,11 @@ public static class AISLiteFaultTest {
     $measuredPeak = [Math]::Max($script:peak, $script:lifetimePeak)
     Write-Result "Acceptance memory figure (max sampled sum / manager+watchdog high-water sum): $measuredPeak bytes."
     if ($measuredPeak -ge 20000000) { throw 'The combined measured peak was not below 20,000,000 bytes.' }
+    Write-Result "Previous installed-version baseline: $baselineBytes bytes."
+    Write-Result "Candidate minus baseline: $($measuredPeak - $baselineBytes) bytes."
+    if ($measuredPeak -gt $baselineBytes) {
+        throw "Memory regression: candidate $measuredPeak bytes exceeds previous version $baselineBytes bytes."
+    }
     $passed = $true
     Write-Result ("Installed manager SHA256: " + (Get-FileHash -LiteralPath $current -Algorithm SHA256).Hash)
     Write-Result ("Installed watchdog SHA256: " + (Get-FileHash -LiteralPath $watchdog -Algorithm SHA256).Hash)
