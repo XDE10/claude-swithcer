@@ -22,11 +22,21 @@ This repository contains the reviewed native candidate and its source-level hard
 - The archive's migration report records `CUTOVER_FAILED` at `VERIFY_LISTENER_OWNER` for port 17892 and reports rollback restored.
 - The archive does not contain a final successful native-acceptance report proving candidate replacement.
 
-## Applying the source package to the existing D: project
+## Updating from GitHub (no ZIP download)
 
-The ZIP includes `Apply-NativeHardening.ps1`. It checks that both protected scheduled tasks point to the native VBS host, refuses to run while the protected apps or Lite processes are active, verifies every archive file against `SOURCE_MANIFEST.json`, backs up changed files under the project `backups/` directory, and quarantines old active-path PowerShell launchers. It does **not** replace binaries or modify WFP.
+The full sanitized source tree is committed to branch `native-hardening-2026-11-07` of
+`https://github.com/XDE10/claude-swithcer`.
 
-The script's default target is the requested `D:\\AIS_Lite_Review\\AI_Switcher_Lite_FlClashOnly` directory. See `README-简版.txt` for the one-command apply procedure.
+Clone or fast-forward the branch into a **separate sibling checkout**, then run
+`windows/OneClick-Prepare.ps1 -ProjectRoot D:\AIS_Lite_Review\AI_Switcher_Lite_FlClashOnly`.
+This verifies the source manifest, preserves backup copies in the existing project's
+`backups/`, uses a temporary internal ZIP solely to reuse transactional source
+validation, and builds **staged** native candidates. No ZIP is downloaded and no
+installed EXE or WFP rule is replaced by this step. See `docs/GITHUB_ONE_TIME.md`.
+
+The source-applying helper `Apply-NativeHardening.ps1` remains in the repository
+for offline testing and archive-based recovery, but is no longer the default
+user workflow.
 
 ## Native hardening applied in this review
 
@@ -55,14 +65,13 @@ Legacy Python/PowerShell files in the supplied archive must be treated as histor
 
 **Candidate source hardening is ready for review; production replacement is not approved.** The previous Windows acceptance attempt stopped at the interactive administrator prompt. No completed acceptance log or final installed binary hash was provided. Do not infer that the new manager was installed.
 
-## Publish complete reviewed source to GitHub
+## Repository and release policy
 
-The GitHub PR initially contained the compressed review patch, not the complete source tree.
-`Publish-ReviewedSource.ps1` uses **only the SHA-256-verified source ZIP**, clones the predefined `native-hardening-2026-11-07` branch into an isolated `runtime/` checkout, stages only source files named in the source manifest, and pushes the commit without force. It does not read `private/`, the live project configuration, or the installed binaries. See `README-简版.txt`. GitHub authentication must be available on the Windows host.
+The complete sanitized source is in the GitHub review branch. `main` remains a
+non-release baseline while Windows native acceptance, DNS Client delegated DNS,
+DoH, external IPv6, recovery, and the strict 20,000,000-byte **combined** Lite
+working-set gate remain unresolved. The current scripted acceptance always
+restores previous binaries and does not authorize production promotion.
 
-`PACKAGE_MANIFEST.json` from the original archive was intentionally removed because it described stale/excluded private and binary artifacts; use `SOURCE_MANIFEST.json` for this candidate.
-
-## Acceptance does not silently promote an unverified candidate
-
-`tests/Run-NativeAcceptance.ps1` stages candidates, exercises the native checks, and **always restores** the previous binaries while DNS delegation, external IPv6 and DoH acceptance are unresolved. A passing pre-acceptance log is not deployment approval. Do not manually copy staged EXEs into production as a shortcut.
-
+The GitHub version is the canonical source. `Publish-ReviewedSource.ps1` is kept
+only as a legacy recovery helper; you should not need to download any ZIP.

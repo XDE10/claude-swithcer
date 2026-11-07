@@ -28,13 +28,13 @@
     },
     {
       "path": "README-简版.txt",
-      "size": 3420,
-      "sha256": "cb64c4e9c2abdcf9f26599fad6eb1c7c6301bc74d463d4284bb41f7c46205aca"
+      "size": 1244,
+      "sha256": "37af3fe0a21a27de8cc12626032c6edd8e1ed989304164083a323f228dc5cfe1"
     },
     {
       "path": "README.md",
-      "size": 6582,
-      "sha256": "3d24eed910e0a14092bf28fcbd16622b08d66b5c130908295609c6678bfba95b"
+      "size": 6207,
+      "sha256": "5c478e926ce250ec596bac4ad8078b203264dd194cd0fda72c12c720657912b3"
     },
     {
       "path": "app/README.md",
