@@ -4,12 +4,13 @@ param(
     [ValidateSet('baseline','candidate')][string]$Label = 'baseline',
     [ValidateRange(30,86400)][int]$Seconds = 180,
     [ValidateRange(100,1000)][int]$IntervalMs = 200,
-    [switch]$RequireIdleAtEnd
+    [switch]$RequireIdleAtEnd,
+    [string]$ReportRoot = $null
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$root = Split-Path -Parent $PSScriptRoot
+$root = if ([string]::IsNullOrWhiteSpace($ReportRoot)) { Split-Path -Parent $PSScriptRoot } else { [IO.Path]::GetFullPath($ReportRoot) }
 $directory = Join-Path $root 'reports\memory'
 New-Item -ItemType Directory -Path $directory -Force | Out-Null
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
