@@ -1,5 +1,5 @@
 {
-  "generated": "2026-11-07T07:08:00+00:00",
+  "generated": "2026-11-08T00:00:00Z",
   "files": [
     {
       "path": ".gitattributes",
@@ -172,6 +172,11 @@
       "sha256": "603d0232c12c0f50adc76af05baf1795e97dae61b6d922060522d4fa121cd133"
     },
     {
+      "path": "tests/test_auto_update_contract.py",
+      "size": 2249,
+      "sha256": "52241726227ee6623b7a616003bc79206af97cb9d85ea3d3ecebd10f0c2a6bde"
+    },
+    {
       "path": "tests/test_gate_integration.py",
       "size": 5901,
       "sha256": "88aa9e90fa762f6a5feee4de20aea130667bf0e32ee9216723838ed8fa95d883"
@@ -197,6 +202,11 @@
       "sha256": "52c00a0cbf354488ebe1ae5e74af1aaa3d45ef4c1a3a4650d6439eb66fc7a6be"
     },
     {
+      "path": "windows/Auto-Reconcile.ps1",
+      "size": 10521,
+      "sha256": "a698fbfc912b2437eac17288f5b39eb371c3266bcb6fd0f0d5b4728ec049c4b8"
+    },
+    {
       "path": "windows/Build-Native.ps1",
       "size": 2767,
       "sha256": "21db23a38a2bf5b5b33ff1a77cf400bb1ace4f7a6bf6ac58a5144cd4377f6157"
@@ -205,6 +215,11 @@
       "path": "windows/Collect-MigrationEvidence.ps1",
       "size": 2283,
       "sha256": "e58d0ab0213aa8e1849913ecbd135b2863423c4d830ea4fc2c02636807c95952"
+    },
+    {
+      "path": "windows/Install-AutoUpdate.ps1",
+      "size": 5578,
+      "sha256": "89830314641199605a46b2223428951d26e64f9e1bb399ae7bdfdd556c88b12e"
     },
     {
       "path": "windows/Launch-Protected-Claude.vbs",
@@ -218,8 +233,8 @@
     },
     {
       "path": "windows/Lite-Hidden-TaskHost.vbs",
-      "size": 493,
-      "sha256": "1e936d237364f662207f694bca5d8f3acf7c9fc46a0f8e5707fd89d5f3bf6fec"
+      "size": 1197,
+      "sha256": "850fc635a86b38c9cc20131555b1c1644146affc8b144c09f85ccbc199a17783"
     },
     {
       "path": "windows/Read-WfpDiagnostic.ps1",
