@@ -148,8 +148,8 @@
     },
     {
       "path": "README.md",
-      "size": 6207,
-      "sha256": "382732b3a3c1a8ba1d2cce2e385e0d1834dedec9af0f25d4befa1884a5772c4b"
+      "size": 8391,
+      "sha256": "562897e05cd01196c1f0ee0577188b22dbcc3d6ee516fef2fe183b0531dcaea1"
     },
     {
       "path": "tests/native_wfp_probe.cpp",
@@ -173,8 +173,8 @@
     },
     {
       "path": "tests/test_auto_update_contract.py",
-      "size": 2249,
-      "sha256": "52241726227ee6623b7a616003bc79206af97cb9d85ea3d3ecebd10f0c2a6bde"
+      "size": 2319,
+      "sha256": "03e6842309ecbf3d3e9de69a7fdf4855318d6150df2d23191ece23892d153ad9"
     },
     {
       "path": "tests/test_gate_integration.py",
@@ -218,8 +218,8 @@
     },
     {
       "path": "windows/Install-AutoUpdate.ps1",
-      "size": 5578,
-      "sha256": "89830314641199605a46b2223428951d26e64f9e1bb399ae7bdfdd556c88b12e"
+      "size": 5593,
+      "sha256": "631df43205096a0c779fd6b1677a39ada95bd87d3e5a52c291ef50ea9bbc52cc"
     },
     {
       "path": "windows/Launch-Protected-Claude.vbs",
