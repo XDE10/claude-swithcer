@@ -153,8 +153,8 @@
     },
     {
       "path": "tests/Run-NativeAcceptance.ps1",
-      "size": 9154,
-      "sha256": "6182d621eb67f7e267720ba34ee0c2185f7cb5030ff639c7a99004b2ba4c7f54"
+      "size": 10400,
+      "sha256": "aeadd5df5dffbe6b0b8e4f0883f4d8017477b290c198de26add15c5bf0fd588f"
     },
     {
       "path": "tests/Run-WfpRegression.cmd",
