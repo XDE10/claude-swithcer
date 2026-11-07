@@ -24,15 +24,15 @@ This repository contains the reviewed native candidate and its source-level hard
 
 ## Updating from GitHub (no ZIP download)
 
-The full sanitized source tree is committed to branch `native-hardening-2026-11-07` of
+The full sanitized source tree is committed to branch `directory-root-ai-switcher-2026-11-07` of
 `https://github.com/XDE10/claude-swithcer`.
 
 Clone or fast-forward the branch into a **separate sibling checkout**, then run
-`windows/OneClick-Prepare.ps1 -ProjectRoot D:\AIS_Lite_Review\AI_Switcher_Lite_FlClashOnly`.
+`windows/OneClick-Prepare.ps1 -ProjectRoot D:\AI-Switcher`.
 This verifies the source manifest, preserves backup copies in the existing project's
 `backups/`, uses a temporary internal ZIP solely to reuse transactional source
 validation, and builds **staged** native candidates. No ZIP is downloaded and no
-installed EXE or WFP rule is replaced by this step. See `docs/GITHUB_ONE_TIME.md`.
+installed EXE or WFP rule is replaced by this step. See `docs/GITHUB_ONE_TIME.md`. The recommended layout is `D:\AI-Switcher\` for the installed project and `D:\AI-Switcher\source\` for its Git checkout. Existing scheduled tasks and WFP manifests must be migrated and verified before running the updater at the new path.
 
 The source-applying helper `Apply-NativeHardening.ps1` remains in the repository
 for offline testing and archive-based recovery, but is no longer the default
