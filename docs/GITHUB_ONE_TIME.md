@@ -2,11 +2,11 @@
 
 ## 当前状态
 
-GitHub 的 \`native-hardening-2026-11-07\` 分支包含完整脱敏源码；这是**源码候选**，不是已经通过生产验收的 EXE。PR #1 保持 Draft，\`main\` 暂不合并。
+GitHub 的 native-hardening-2026-11-07 分支包含完整脱敏源码；这是**源码候选**，不是已经通过生产验收的 EXE。PR #1 保持 Draft，main 暂不合并。
 
 ## Windows PowerShell：只运行这一整段
 
-\`\`\`powershell
+~~~powershell
 $ErrorActionPreference = 'Stop'
 $project = 'D:\AIS_Lite_Review\AI_Switcher_Lite_FlClashOnly'
 $checkout = 'D:\AIS_Lite_Review\claude-swithcer'
@@ -48,18 +48,18 @@ $head = (& git -C $checkout rev-parse HEAD).Trim()
 Write-Host "已同步 GitHub 分支 $branch，commit=$head"
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $checkout 'windows\OneClick-Prepare.ps1') -ProjectRoot $project
 if ($LASTEXITCODE -ne 0) { throw '源码准备/候选构建未全部通过。查看项目 reports/github-once 中最新报告。' }
-\`\`\`
+~~~
 
-**运行前：** 保持旧版 Claude、Kiro 和 Lite 正常运行，让脚本先测旧版内存基线。脚本随后会要求你保存工作、关闭 Claude 和 Kiro，再继续。不要手动删除旧 EXE、\`private/\` 或任何配置。
+**运行前：** 保持旧版 Claude、Kiro 和 Lite 正常运行，让脚本先测旧版内存基线。脚本随后会要求你保存工作、关闭 Claude 和 Kiro，再继续。不要手动删除旧 EXE、private/ 或任何配置。
 
 ## 自动完成的工作
 
 1. 更新或克隆 GitHub 修复分支（本机无需下载 ZIP）。
-2. 校验 GitHub 源码清单中的文件 SHA-256。
+2. 校验 SOURCE_MANIFEST.json 中所有源码文件的 SHA-256。
 3. 采集旧版 Claude + Kiro 双开时的 Lite 内存基线。
 4. 关闭应用后，在项目内备份并事务化更新源码。
-5. 尝试构建 \`AISLiteNative.next.exe\`、\`AISLiteWatchdog.next.exe\` 和 WFP 回归探针。
-6. 把报告保存在项目的 \`reports/\`、\`backups/\`、\`logs/\` 目录内。
+5. 尝试构建 AISLiteNative.next.exe、AISLiteWatchdog.next.exe 和 WFP 回归探针。
+6. 把报告保存在项目的 reports/、backups/、logs/ 目录内。
 
 ## 安全边界
 
