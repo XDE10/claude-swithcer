@@ -86,9 +86,11 @@ try {
         throw 'Before running this one-click update, start the CURRENT Lite and open both Claude and Kiro. No source has been changed.'
     }
     Write-Host "Sampling the CURRENT installed version for $BaselineSeconds seconds before changing any source."
+    $baselineStartedAt = Get-Date
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'windows\Measure-LiteMemory.ps1') -Label baseline -Seconds $BaselineSeconds -ReportRoot $root
-    $baselineFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'reports\memory') -Filter 'baseline-*.json' -File | Sort-Object LastWriteTime -Descending)
-    if ($baselineFiles.Count -eq 0) { throw 'No baseline JSON was produced. No source has been changed.' }
+    $baselineFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'reports\memory') -Filter 'baseline-*.json' -File |
+        Where-Object { $_.LastWriteTime -ge $baselineStartedAt } | Sort-Object LastWriteTime -Descending)
+    if ($baselineFiles.Count -eq 0) { throw 'This run produced no fresh baseline JSON. A stale earlier report will not be reused; no source has been changed.' }
     $baselineData = Get-Content -LiteralPath $baselineFiles[0].FullName -Raw | ConvertFrom-Json
     if ($baselineData.result -notin @('SAMPLED_BELOW_LIMIT_NOT_FULL_ACCEPTANCE','OVER_LIMIT_OR_CONSERVATIVE_BOUND') -or
         $null -eq $baselineData.gateFigureBytes -or [long]$baselineData.gateFigureBytes -le 0) {
