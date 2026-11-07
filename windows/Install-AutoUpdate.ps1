@@ -58,7 +58,9 @@ try{
         if((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $dest).Hash){throw "Install hash mismatch: $rel"}
     }
     $hostText=[IO.File]::ReadAllText($hostPath)
-    if(!$hostText.Contains('Auto-Reconcile.ps1') -or !$hostText.Contains('AISLiteNative.exe')){throw 'Task host missing safe preflight gate'}
+    $reconcilerText=[IO.File]::ReadAllText((Join-Path $root 'windows\Auto-Reconcile.ps1'))
+    if(!$hostText.Contains('Auto-Reconcile.ps1') -or !$hostText.Contains('WScript.Quit rc') -or
+       !$reconcilerText.Contains('Start-Process -FilePath $nativeExe')){throw 'Task host or reconciler missing protected native launch'}
 }catch{
     foreach($rel in $changed){
         $dest=Join-Path $root $rel
