@@ -37,7 +37,13 @@ $results = [ordered]@{
 }
 if ($results.hostScriptExists) {
     $hostText = [IO.File]::ReadAllText($hostScript)
-    $results.hostScriptTargetsNative = $hostText.Contains('bin\AISLiteNative.exe')
+    $reconcilePath = Join-Path $PSScriptRoot 'Auto-Reconcile.ps1'
+    if (Test-Path -LiteralPath $reconcilePath -PathType Leaf) {
+        $reconcileText = [IO.File]::ReadAllText($reconcilePath)
+        $results.hostScriptTargetsNative = $hostText.Contains('Auto-Reconcile.ps1') -and
+            $reconcileText.Contains('bin\AISLiteNative.exe') -and
+            $reconcileText.Contains('Start-Process -FilePath $nativeExe')
+    }
 }
 foreach ($client in @('Claude','Kiro')) {
     $name = "AISLite-Protected-$client"
