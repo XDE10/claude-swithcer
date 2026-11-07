@@ -94,12 +94,55 @@ try {
 
     # A comparable baseline is mandatory: never prepare a candidate without
     # measuring the currently installed Lite under simultaneous Claude + Kiro use.
-    $claude = @(Get-Process Claude -ErrorAction SilentlyContinue)
-    $kiro = @(Get-Process KiroCrew -ErrorAction SilentlyContinue)
-    $manager = @(Get-Process AISLiteNative -ErrorAction SilentlyContinue)
-    if ($claude.Count -eq 0 -or $kiro.Count -eq 0 -or $manager.Count -eq 0) {
-        throw 'Before running this one-click update, start the CURRENT Lite and open both Claude and Kiro. No source has been changed.'
+    # Establish the old-version baseline through the EXISTING protected scheduled tasks.
+    # Never kill or take over an already-open client that is not owned by the Lite manager.
+    $claude = @(Get-Process -Name Claude -ErrorAction SilentlyContinue)
+    $kiro = @(Get-Process -Name KiroCrew -ErrorAction SilentlyContinue)
+    $manager = @(Get-Process -Name AISLiteNative -ErrorAction SilentlyContinue)
+    $watchdog = @(Get-Process -Name AISLiteWatchdog -ErrorAction SilentlyContinue)
+
+    if ($manager.Count -eq 0 -and ($claude.Count -gt 0 -or $kiro.Count -gt 0)) {
+        throw 'Claude or Kiro is already open without the native Lite manager. Save work, close BOTH apps, then rerun. The updater will launch them through the protected scheduled tasks; it will not kill an unprotected app.'
     }
+
+    $tasksToStart = @()
+    if ($manager.Count -eq 0 -or $claude.Count -eq 0) { $tasksToStart += 'Claude' }
+    if ($manager.Count -eq 0 -or $kiro.Count -eq 0) { $tasksToStart += 'Kiro' }
+
+    foreach ($client in $tasksToStart) {
+        $taskName = "\AISLite-Protected-$client"
+        & "$env:SystemRoot\System32\schtasks.exe" /Query /TN $taskName 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            throw "Required protected scheduled task is missing or unreadable: $taskName. No source has been changed."
+        }
+        & "$env:SystemRoot\System32\schtasks.exe" /Run /TN $taskName 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not start protected scheduled task: $taskName. No source has been changed."
+        }
+        Write-Host "Started existing protected task: $taskName"
+    }
+
+    # Wait for the manager, independent watchdog, and BOTH actual client processes.
+    $startupWait = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $claude = @(Get-Process -Name Claude -ErrorAction SilentlyContinue)
+        $kiro = @(Get-Process -Name KiroCrew -ErrorAction SilentlyContinue)
+        $manager = @(Get-Process -Name AISLiteNative -ErrorAction SilentlyContinue)
+        $watchdog = @(Get-Process -Name AISLiteWatchdog -ErrorAction SilentlyContinue)
+        if ($claude.Count -gt 0 -and $kiro.Count -gt 0 -and
+            $manager.Count -gt 0 -and $watchdog.Count -gt 0) { break }
+        Start-Sleep -Milliseconds 500
+    } while ($startupWait.Elapsed.TotalSeconds -lt 60)
+    $startupWait.Stop()
+
+    if ($claude.Count -eq 0 -or $kiro.Count -eq 0 -or
+        $manager.Count -eq 0 -or $watchdog.Count -eq 0) {
+        throw ("Protected session did not become ready within 60 seconds. " +
+            "Claude=$($claude.Count), KiroCrew=$($kiro.Count), " +
+            "AISLiteNative=$($manager.Count), AISLiteWatchdog=$($watchdog.Count). " +
+            "No source has been changed. Inspect the installed task actions and logs/native-lite.log.")
+    }
+    Write-Host 'Protected baseline session ready: Claude + Kiro + AISLiteNative + AISLiteWatchdog.'
     Write-Host "Sampling the CURRENT installed version for $BaselineSeconds seconds before changing any source."
     $baselineStartedAt = Get-Date
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'windows\Measure-LiteMemory.ps1') -Label baseline -Seconds $BaselineSeconds -ReportRoot $root
