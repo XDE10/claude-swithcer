@@ -2,7 +2,16 @@
 
 ## 当前状态
 
-\`native-hardening-2026-11-07\` 是原生 C++ 源码候选，不是已通过 Windows 生产验收的 EXE。PR #1 保持 Draft，main 不变。
+\`directory-root-ai-switcher-2026-11-07\` 是原生 C++ 源码候选，不是已通过 Windows 生产验收的 EXE。PR #1 保持 Draft，main 不变。
+
+## 新目录布局与迁移前置条件
+
+统一项目根目录为 `D:\AI-Switcher\`，GitHub 源码检出放在其子目录 `D:\AI-Switcher\source\`。因此：
+- 运行中的项目文件、`bin\`、`private\`、`logs\`、`reports\`、`runtime\`、`backups\` 均归属 `D:\AI-Switcher\`。
+- Git 工作树仅在 `D:\AI-Switcher\source\`；不要把整个项目根目录直接作为 Git clone 目标。
+- `OneClick-Prepare.ps1` 的默认 `ProjectRoot` 已改为 `D:\AI-Switcher\`。
+
+**重要：不能只把旧文件夹重命名或复制到新路径就直接启动。** 当前 Windows 计划任务动作、WFP manifest 中的可执行文件绝对路径、`private/config.json` 中的 FlClash 配置与应用 EXE 路径，都可能仍指向旧目录。必须先做路径盘点，再迁移/重建这些绑定并逐项验证。不要在这一步删除旧目录，也不要先解锁 WFP 规则。若任务或 manifest 仍引用旧路径，准备脚本会停止；这是预期的 fail-closed 行为。
 
 ## Windows PowerShell：同步后只运行一次准备脚本
 
@@ -10,9 +19,9 @@
 
 ~~~powershell
 $ErrorActionPreference = 'Stop'
-$checkout = 'D:\AIS_Lite_Review\claude-swithcer'
-$project = 'D:\AIS_Lite_Review\AI_Switcher_Lite_FlClashOnly'
-$branch = 'native-hardening-2026-11-07'
+$checkout = 'D:\AI-Switcher\source'
+$project = 'D:\AI-Switcher'
+$branch = 'directory-root-ai-switcher-2026-11-07'
 
 if (-not (Test-Path -LiteralPath (Join-Path $checkout '.git'))) {
     throw "GitHub checkout 不存在：$checkout"
