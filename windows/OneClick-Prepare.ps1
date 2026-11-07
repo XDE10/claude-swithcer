@@ -75,10 +75,9 @@ try {
         }
         $source = Join-Path $repoRoot ($relative.Replace('/','\'))
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Source file missing: $relative" }
-        # Git for Windows may check text files out as CRLF when core.autocrlf=true.
-        # The reviewed manifest is canonical UTF-8/LF, so normalize line endings
-        # before checking byte length and SHA-256. This preserves content integrity
-        # while avoiding false failures caused solely by the local Git setting.
+        # Verify the exact bytes recorded by SOURCE_MANIFEST.json.
+        # The repository .gitattributes rule '* -text' disables EOL conversion,
+        # including when a user's global core.autocrlf setting is true.
         [byte[]]$sourceBytes = Get-ReviewedSourceBytes $source
         $sha = [Security.Cryptography.SHA256]::Create()
         try {
