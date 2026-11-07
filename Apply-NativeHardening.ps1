@@ -7,6 +7,27 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+function Get-ScheduledTaskActionText {
+    param([Parameter(Mandatory=$true)][object]$Action)
+    $parts = @()
+    foreach ($propertyName in @('Execute','Arguments')) {
+        # Task Scheduler actions are polymorphic. ComHandler actions do not
+        # expose Execute/Arguments; inspect PSObject properties before reading.
+        $property = $Action.PSObject.Properties[$propertyName]
+        if ($null -ne $property -and $null -ne $property.Value) {
+            $value = [string]$property.Value
+            if (-not [string]::IsNullOrWhiteSpace($value)) { $parts += $value }
+        }
+    }
+    return ($parts -join ' ')
+}
+
+function Convert-ZipEntryPath {
+    param([Parameter(Mandatory=$true)][string]$EntryPath)
+    # ZIP names may use either separator. Normalize the single backslash char.
+    return $EntryPath.Replace([char]92, [char]47)
+}
+
 
 $root = [IO.Path]::GetFullPath($ProjectRoot)
 $zipPath = (Resolve-Path -LiteralPath $PackageZip).Path
@@ -25,16 +46,19 @@ foreach ($client in @('Claude','Kiro')) {
         throw "Native protected task missing or disabled: AISLite-Protected-$client"
     }
     $matchingActions = @($task.Actions | Where-Object {
-        $_.Arguments -match 'Lite-Hidden-TaskHost\.vbs' -and $_.Arguments -match [regex]::Escape($client)
+        $actionText = Get-ScheduledTaskActionText -Action $_
+        $actionText -match 'Lite-Hidden-TaskHost\.vbs' -and
+            $actionText -match [regex]::Escape($client)
     })
     if ($matchingActions.Count -ne 1) {
         throw "Task AISLite-Protected-$client does not target the native VBS host. No files changed."
     }
 }
+$legacyPattern = '(?i)(Start-Lite\.ps1|Lite-Task-Runner\.ps1|Lite-Hidden-TaskHost\.rollback\.vbs)'
 $legacyTaskRefs = @(Get-ScheduledTask | Where-Object {
-    if ($_.State -eq 'Disabled') { return $false }
+    if ([string]$_.State -eq 'Disabled') { return $false }
     @($_.Actions | Where-Object {
-        $_.Arguments -match '(Start-Lite\.ps1|Lite-Task-Runner\.ps1|Lite-Hidden-TaskHost\.rollback\.vbs)'
+        (Get-ScheduledTaskActionText -Action $_) -match $legacyPattern
     }).Count -gt 0
 })
 if ($legacyTaskRefs.Count -gt 0) {
@@ -74,7 +98,14 @@ try {
         try { $manifest = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
         if (-not $manifest.files -or @($manifest.files).Count -lt 1) { throw 'Source manifest contains no files.' }
         $declared = @($manifest.files | ForEach-Object { [string]$_.path })
-        $archivePayload = @($archive.Entries | Where-Object { $_.FullName -ne 'SOURCE_MANIFEST.json' -and -not $_.FullName.EndsWith('/') } | ForEach-Object { $_.FullName })
+        $archivePayload = @(
+            foreach ($zipEntry in $archive.Entries) {
+                $normalizedPath = Convert-ZipEntryPath -EntryPath ([string]$zipEntry.FullName)
+                if ($normalizedPath -ne 'SOURCE_MANIFEST.json' -and -not $normalizedPath.EndsWith('/')) {
+                    $normalizedPath
+                }
+            }
+        )
         if ($archivePayload.Count -ne $declared.Count) { throw 'Archive and source manifest entry counts differ.' }
         if (@($archivePayload | Sort-Object -Unique).Count -ne $archivePayload.Count -or
             @($declared | Sort-Object -Unique).Count -ne $declared.Count) {
@@ -85,7 +116,7 @@ try {
         }
 
         foreach ($entry in $archive.Entries) {
-            $name = $entry.FullName.Replace('\','/')
+            $name = Convert-ZipEntryPath -EntryPath ([string]$entry.FullName)
             if ($name.EndsWith('/')) { continue }
             if ([IO.Path]::IsPathRooted($name) -or $name -match '(^|/)\.\.(/|$)' -or $name -match '^[A-Za-z]:') {
                 throw "Unsafe archive path rejected: $name"

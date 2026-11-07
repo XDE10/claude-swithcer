@@ -3,6 +3,21 @@
 param()
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+function Get-ScheduledTaskActionText {
+    param([Parameter(Mandatory=$true)][object]$Action)
+    $parts = @()
+    foreach ($propertyName in @('Execute','Arguments')) {
+        # Task Scheduler actions are polymorphic. ComHandler actions do not
+        # expose Execute/Arguments; inspect PSObject properties before reading.
+        $property = $Action.PSObject.Properties[$propertyName]
+        if ($null -ne $property -and $null -ne $property.Value) {
+            $value = [string]$property.Value
+            if (-not [string]::IsNullOrWhiteSpace($value)) { $parts += $value }
+        }
+    }
+    return ($parts -join ' ')
+}
+
 
 $root = Split-Path -Parent $PSScriptRoot
 $hostScript = Join-Path $PSScriptRoot 'Lite-Hidden-TaskHost.vbs'
@@ -12,6 +27,7 @@ New-Item -ItemType Directory -Path $reportDir -Force | Out-Null
 
 $results = [ordered]@{
     timestamp = (Get-Date).ToUniversalTime().ToString('o')
+    verifierProcessId = $PID
     hostScriptExists = Test-Path -LiteralPath $hostScript -PathType Leaf
     nativeExecutableExists = Test-Path -LiteralPath $nativeExe -PathType Leaf
     hostScriptTargetsNative = $false
@@ -33,14 +49,17 @@ foreach ($client in @('Claude','Kiro')) {
         $entry.logonType = [string]$task.Principal.LogonType
         $entry.runLevel = [string]$task.Principal.RunLevel
         $entry.actionMatches = [bool](@($task.Actions | Where-Object {
-            $_.Arguments -match 'Lite-Hidden-TaskHost\.vbs' -and
-            $_.Arguments -match [regex]::Escape($client)
+            $actionText = Get-ScheduledTaskActionText -Action $_
+            $actionText -match 'Lite-Hidden-TaskHost\.vbs' -and
+                $actionText -match [regex]::Escape($client)
         }).Count -gt 0)
     }
     $results.tasks += $entry
 }
 try {
     $processes = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+        # Do not report this verifier's own PowerShell host as a resident manager.
+        $_.ProcessId -ne $PID -and
         $_.ExecutablePath -match '\\(python|powershell|pwsh)\.exe$' -and
         $_.CommandLine -and $_.CommandLine.Contains($root)
     } | Select-Object ProcessId,Name,ExecutablePath)

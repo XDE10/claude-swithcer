@@ -1,5 +1,5 @@
 {
-  "generated": "2026-11-07T04:41:49.852271+00:00",
+  "generated": "2026-11-07T07:08:00+00:00",
   "files": [
     {
       "path": ".gitattributes",
@@ -38,8 +38,8 @@
     },
     {
       "path": "Apply-NativeHardening.ps1",
-      "size": 9660,
-      "sha256": "30896d1c995c3cc799390eda5756b2c297b1c457c56585f1b1e46e8cfc6140ca"
+      "size": 10867,
+      "sha256": "6f63f40e7d3dd99ab73575948005f2bd4dfdab2e0026d6bf9fceb9bc1cd3a55e"
     },
     {
       "path": "bin/README.md",
@@ -183,8 +183,8 @@
     },
     {
       "path": "tests/test_native_hardening_contract.py",
-      "size": 4019,
-      "sha256": "de9a911cd6864d17936491990a719229f38416a1aaf2bf0e55963d121d538785"
+      "size": 4861,
+      "sha256": "1a0d1e3270fc3a1c0366c93b8a0e54aecc9c414bb80df4375f425acfb22138e9"
     },
     {
       "path": "tests/test_native_watchdog.py",
@@ -228,8 +228,8 @@
     },
     {
       "path": "windows/Verify-NativeTasks.ps1",
-      "size": 2771,
-      "sha256": "8b4fd1a5e5ec3c00a8a1677688ef03a48fd60d01d8416c4acca52369a4c10e67"
+      "size": 3613,
+      "sha256": "6729c394cda80c8675374f2ee5e7b243945adc50e2963c096dfcb130e2e636ed"
     },
     {
       "path": "windows/Wfp-Control.ps1",

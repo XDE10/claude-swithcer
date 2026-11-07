@@ -92,3 +92,21 @@ def test_preacceptance_cannot_silently_promote_without_dns_evidence():
     assert "if (-not $releaseApproved)" in source
     assert "PREACCEPTANCE_PASS" in source
     assert "No production promotion performed" in source
+
+
+def test_source_apply_handles_comhandler_actions_and_backslash_zip_paths():
+    source = (ROOT / "Apply-NativeHardening.ps1").read_text(encoding="utf-8-sig")
+    assert "PSObject.Properties[$propertyName]" in source
+    assert "Get-ScheduledTaskActionText -Action $_" in source
+    assert "Convert-ZipEntryPath" in source
+    assert "Replace([char]92, [char]47)" in source
+    assert "$_.Arguments" not in source
+
+
+def test_task_verifier_excludes_its_own_powershell_process_and_handles_comhandler():
+    source = (ROOT / "windows/Verify-NativeTasks.ps1").read_text(encoding="utf-8-sig")
+    assert "verifierProcessId = $PID" in source
+    assert "$_.ProcessId -ne $PID" in source
+    assert "PSObject.Properties[$propertyName]" in source
+    assert "Get-ScheduledTaskActionText -Action $_" in source
+    assert "$_.Arguments" not in source
