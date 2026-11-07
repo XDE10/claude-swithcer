@@ -1,9 +1,9 @@
 # Native hardening patch
 
-The branch `native-hardening-2026-11-07` contains `native-hardening-2026-11-07.patch.gz`, a gzip-compressed unified patch against the sanitized source archive supplied for the 2026-11-07 review.
+The branch `native-hardening-2026-11-07` contains `native-hardening-2026-11-07.patch.gz`, a gzip-compressed unified patch against the **original 2026-11-07 uploaded project archive** (`AI_Switcher_Lite_FlClashOnly(1).zip`). It is not a patch against the sanitized handoff ZIP.
 
-The patch updates the native watchdog failover deadline and lock-before-kill ordering, moves the manager into ACTIVE before the first WFP unlock, hardens the acceptance script to stage and roll back both native binaries, adds a staged native build script, adds task verification, adds source-contract tests, and updates release/DNS/legacy documentation.
+The patch updates native watchdog failover timing and lock-before-kill ordering, transitions the manager to ACTIVE before the first WFP unlock, hardens acceptance to stage and roll back both native binaries, adds a staged build script, task verification, source-contract tests, and DNS/release documentation.
 
-The full sanitized source package is delivered separately in this conversation as `AI_Switcher_Lite_native_hardened_2026-11-07.zip`. It excludes private configuration, manifests, logs, runtime state, reports, and prebuilt executables.
+The separately delivered `AI_Switcher_Lite_native_hardened_2026-11-07.zip` already contains those source changes and additionally quarantines the old PowerShell/Python launcher path. **Use that ZIP as the ready-to-review source package; do not apply this patch to it again.**
 
-This repository branch is a patch/review handoff, not yet a complete mirror of every source file from the local project. The full source package is the baseline to apply the patch against. Do not interpret the patch branch as a production release.
+This repository branch is a patch/review handoff, not yet a complete mirror of every source file from the local project. It is not a production release approval.
