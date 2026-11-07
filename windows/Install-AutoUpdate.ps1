@@ -33,7 +33,7 @@ if(!(Test-Path -LiteralPath $preflight -PathType Leaf)){throw 'Missing startup p
 $tokens=$null;$errorsFound=$null
 [void][Management.Automation.Language.Parser]::ParseFile($preflight,[ref]$tokens,[ref]$errorsFound)
 if($errorsFound -and $errorsFound.Count -gt 0){throw "Preflight parser errors: $($errorsFound | Out-String)"}
-$files=@('windows\Auto-Reconcile.ps1','windows\Lite-Hidden-TaskHost.vbs','app\kiro_ipc.py')
+$files=@('windows\Auto-Reconcile.ps1','windows\Lite-Hidden-TaskHost.vbs','windows\Verify-NativeTasks.ps1','app\kiro_ipc.py')
 New-Item -ItemType Directory -Path $backup,$reportDir -Force | Out-Null
 $changed=New-Object 'System.Collections.Generic.List[string]'
 $created=New-Object 'System.Collections.Generic.List[string]'
