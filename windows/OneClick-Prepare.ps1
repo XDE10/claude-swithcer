@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
-    [string]$ProjectRoot = 'D:\AIS_Lite_Review\AI_Switcher_Lite_FlClashOnly',
+    [string]$ProjectRoot = 'D:\AI-Switcher',
     [ValidateRange(30,600)][int]$BaselineSeconds = 60,
     [switch]$SkipBuild
 )
@@ -18,7 +18,7 @@ if (-not (Test-Path -LiteralPath $root -PathType Container)) {
 }
 $git = Get-Command git.exe -ErrorAction Stop
 $branch = (& $git.Source -C $repoRoot branch --show-current).Trim()
-if ($LASTEXITCODE -ne 0 -or $branch -ne 'native-hardening-2026-11-07') {
+if ($LASTEXITCODE -ne 0 -or $branch -ne 'directory-root-ai-switcher-2026-11-07') {
     throw 'Run this script from the reviewed native-hardening-2026-11-07 GitHub branch.'
 }
 $gitStatus = @(& $git.Source -C $repoRoot status --porcelain)
