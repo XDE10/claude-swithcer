@@ -68,10 +68,27 @@ try {
         }
         $source = Join-Path $repoRoot ($relative.Replace('/','\'))
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Source file missing: $relative" }
-        $info = Get-Item -LiteralPath $source
-        $hash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($info.Length -ne [long]$item.size -or $hash -ne ([string]$item.sha256).ToLowerInvariant()) {
-            throw "Reviewed source SHA-256 mismatch: $relative"
+        # Git for Windows may check text files out as CRLF when core.autocrlf=true.
+        # The reviewed manifest is canonical UTF-8/LF, so normalize line endings
+        # before checking byte length and SHA-256. This preserves content integrity
+        # while avoiding false failures caused solely by the local Git setting.
+        $rawBytes = [IO.File]::ReadAllBytes($source)
+        $strictUtf8 = [Text.UTF8Encoding]::new($false, $true)
+        try {
+            $sourceText = $strictUtf8.GetString($rawBytes)
+        } catch {
+            throw "Reviewed source is not valid UTF-8: $relative"
+        }
+        $canonicalText = [regex]::Replace($sourceText, "`r`n?", "`n")
+        $canonicalBytes = [Text.UTF8Encoding]::new($false).GetBytes($canonicalText)
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            $hash = [BitConverter]::ToString($sha.ComputeHash($canonicalBytes)).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $sha.Dispose()
+        }
+        if ($canonicalBytes.Length -ne [long]$item.size -or $hash -ne ([string]$item.sha256).ToLowerInvariant()) {
+            throw "Reviewed source SHA-256 mismatch after canonical LF normalization: $relative"
         }
         $report.sourceHashChecks++
     }
