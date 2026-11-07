@@ -1,0 +1,22 @@
+# Machine-local secrets and configuration
+private/
+runtime/
+logs/
+reports/
+*.local.json
+*.secret
+*.pem
+*.key
+
+# Generated binaries and build output
+bin/
+*.exe
+*.dll
+*.obj
+*.pdb
+*.ilk
+*.pyc
+__pycache__/
+.pytest_cache/
+build/
+dist/
