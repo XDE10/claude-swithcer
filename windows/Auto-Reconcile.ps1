@@ -10,7 +10,7 @@ $stamp=Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $log=Join-Path $dir "reconcile-$stamp.json"
 $summary=Join-Path $dir 'latest.txt'
 $report=[ordered]@{time=(Get-Date).ToUniversalTime().ToString('o');client=$Client;status='FAILED';claude='';kiro='';changed=$false;error=''}
-$hashes=@{'wfp_guard.exe'='881d4854271fb4ecb5d306d5060bdf1acd9fb7358e61965df412913f7fab84c4aa';'KiroWfp.exe'='10ce260fec316c54904dc8f4d38d7229bf6cb29a8c50976f0f874e27cd20a4aa'}
+$hashes=@{'wfp_guard.exe'='881d4854271fb4ecb5d306d5060bdf1acd9fb7358e61965df412913f7fab84c4';'KiroWfp.exe'='10ce260fec316c54904dc8f4d38d7229bf6cb29a8c50976f0f874e27cd20a4aa'}
 $scopes=@(
     @{name='Claude';exe=(Join-Path $root 'bin\wfp_guard.exe');manifest=(Join-Path $root 'private\claude-manifest.txt')},
     @{name='Kiro';exe=(Join-Path $root 'bin\KiroWfp.exe');manifest=(Join-Path $root 'private\kiro-manifest.txt')}
@@ -23,11 +23,11 @@ function File([string]$Path) {
     if (((Get-Item -LiteralPath $Path).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw "Reparse point refused: $Path"}
 }
 function Hash([string]$Path) {return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()}
-function Wfp([hashtable]$Scope,[string[]]$Args) {
+function Wfp([hashtable]$Scope,[string[]]$OperationArgs) {
     File $Scope.exe
     if ((Hash $Scope.exe) -ne $hashes[[IO.Path]::GetFileName($Scope.exe)]){throw "WFP helper hash invalid: $($Scope.name)"}
-    $out = & $Scope.exe @Args 2>&1
-    if ($LASTEXITCODE -ne 0){throw "WFP $($Scope.name) $($Args[0]) failed: $($out | Out-String)"}
+    $out = & $Scope.exe @OperationArgs 2>&1
+    if ($LASTEXITCODE -ne 0){throw "WFP $($Scope.name) $($OperationArgs[0]) failed: $($out | Out-String)"}
     try {return [int](($out | Out-String | ConvertFrom-Json -ErrorAction Stop).filters)}
     catch {throw "Invalid WFP response for $($Scope.name)"}
 }
