@@ -5,6 +5,7 @@ on:
       - directory-root-ai-switcher-2026-11-07
     paths:
       - 'windows/Auto-Reconcile.ps1'
+      - 'windows/Wfp-Control.ps1'
       - 'windows/Install-AutoUpdate.ps1'
       - 'windows/Lite-Hidden-TaskHost.vbs'
       - 'tests/test_auto_update_contract.py'
@@ -25,7 +26,7 @@ jobs:
       - name: Parse Windows PowerShell 5.1 scripts
         shell: powershell
         run: |
-          foreach ($file in @('windows/Auto-Reconcile.ps1', 'windows/Install-AutoUpdate.ps1')) {
+          foreach ($file in @('windows/Auto-Reconcile.ps1', 'windows/Install-AutoUpdate.ps1', 'windows/Wfp-Control.ps1')) {
             $tokens = $null
             $parseErrors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path, [ref]$tokens, [ref]$parseErrors)
