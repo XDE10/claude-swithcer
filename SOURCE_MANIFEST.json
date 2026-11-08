@@ -1,5 +1,5 @@
 {
-  "generated": "2026-11-08T00:00:00Z",
+  "generated": "2026-11-08T00:15:00Z",
   "files": [
     {
       "path": ".gitattributes",
@@ -173,8 +173,8 @@
     },
     {
       "path": "tests/test_auto_update_contract.py",
-      "size": 2474,
-      "sha256": "c49541d13fae0e9b68bd0355e1b1e75d6edc4468cc41e6057e27db65a765edd4"
+      "size": 2914,
+      "sha256": "58a5f62ecaff8e087e76b64814788c06c5dfe8e988548fce62c953b4cca744d3"
     },
     {
       "path": "tests/test_gate_integration.py",
@@ -203,13 +203,13 @@
     },
     {
       "path": "tests/Test-AutoReconcile-Functions.ps1",
-      "size": 2641,
-      "sha256": "e16e8352c363166eefdd2fd733c03503560121fe888803d7494b801aaed71f3d"
+      "size": 3421,
+      "sha256": "8c0f3a30602b2729b082011ccfea4129d0ef190283e0c14b7d095ac954c2a120"
     },
     {
       "path": "windows/Auto-Reconcile.ps1",
-      "size": 11724,
-      "sha256": "c0e1ba91b7592c0fa1ddbacfbaaeb1cf307fb207cad8cc813be41fc3964b4904"
+      "size": 12383,
+      "sha256": "e45bd07057951b9e5e59b740ee12d664bc12edeb37d3e18a9f983d1e4390c0ef"
     },
     {
       "path": "windows/Build-Native.ps1",
@@ -253,8 +253,8 @@
     },
     {
       "path": "windows/Wfp-Control.ps1",
-      "size": 5951,
-      "sha256": "29b0d1c1d9e013690efd1809b6125c01988ba538477fc254c5d820960e17bd87"
+      "size": 6769,
+      "sha256": "53246602e9c0a65528bdbeaceecdb9b468d2fc443e491d1e92ce33f6191f39a5"
     }
   ]
 }
