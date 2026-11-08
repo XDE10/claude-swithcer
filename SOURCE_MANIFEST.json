@@ -173,8 +173,8 @@
     },
     {
       "path": "tests/test_auto_update_contract.py",
-      "size": 2914,
-      "sha256": "58a5f62ecaff8e087e76b64814788c06c5dfe8e988548fce62c953b4cca744d3"
+      "size": 2940,
+      "sha256": "20d5bdee86f589aac38277449fc5bfefc0e6d331a3fae4b8327981189ca5f242"
     },
     {
       "path": "tests/test_gate_integration.py",
@@ -223,8 +223,8 @@
     },
     {
       "path": "windows/Install-AutoUpdate.ps1",
-      "size": 5991,
-      "sha256": "6f9a74b85a6ac1e854afaf6b3341e51c6b233d1dfa4b2807ef766783e37d71ad"
+      "size": 6017,
+      "sha256": "355bbe61294b2a903107a997c220b0410c5a6f3bf4cf4860444925c86d7fb6c0"
     },
     {
       "path": "windows/Launch-Protected-Claude.vbs",
