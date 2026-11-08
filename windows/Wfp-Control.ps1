@@ -29,10 +29,26 @@ function Run-Native([string]$Exe,[string[]]$Arguments){
     try{return ($output|Out-String|ConvertFrom-Json -ErrorAction Stop)}catch{throw 'WFP helper returned invalid JSON'}
 }
 function Count-Lines([string]$path){
-    if(-not (Test-Path -LiteralPath $path)){throw 'Protected manifest missing'}
-    $rows=@(Get-Content -LiteralPath $path -Encoding UTF8|Where-Object {$_ -match '^[ps]\t\S+'})
-    if($rows.Count -lt 1){throw 'No protected paths in manifest'}
-    if(@(Get-Content -LiteralPath $path|Where-Object {$_ -and $_ -notmatch '^[ps]\t\S+' -and $_ -notmatch '^#'}).Count){throw 'Malformed manifest'}
+    if(-not (Test-Path -LiteralPath $path -PathType Leaf)){throw 'Protected manifest missing'}
+    $rows=New-Object 'System.Collections.Generic.List[string]'
+    foreach($line0 in [IO.File]::ReadAllLines($path,[Text.Encoding]::UTF8)){
+        $line=$line0
+        if($line.Length -gt 0 -and $line[0] -eq [char]0xfeff){$line=$line.Substring(1)}
+        if($line.Length -eq 0 -or $line[0] -eq '#'){continue}
+        if($line.Length -lt 3 -or $line[0] -notin @('p','s') -or
+           $line[1] -ne [char]9 -or $line.Substring(2).IndexOf([char]9) -ge 0 -or
+           $line.IndexOf([char]0) -ge 0){throw 'Malformed manifest'}
+        $value=$line.Substring(2)
+        if([string]::IsNullOrWhiteSpace($value)){throw 'Empty manifest identity'}
+        if($line[0] -eq 'p' -and -not [IO.Path]::IsPathRooted($value)){throw 'Manifest executable path must be absolute'}
+        if($line[0] -eq 's'){
+            try{[void][Security.Principal.SecurityIdentifier]::new($value)}
+            catch{throw 'Malformed package SID in manifest'}
+        }
+        $rows.Add($line)
+    }
+    if($rows.Count -lt 1){throw 'No protected identities in manifest'}
+    if($rows.Count -gt 512){throw 'Manifest identity limit exceeded'}
     return $rows.Count
 }
 function Verify-Locks {
