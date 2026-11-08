@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HOST = (ROOT / "windows/Lite-Hidden-TaskHost.vbs").read_text(encoding="utf-8-sig")
 RECONCILER = (ROOT / "windows/Auto-Reconcile.ps1").read_text(encoding="utf-8-sig")
 INSTALLER = (ROOT / "windows/Install-AutoUpdate.ps1").read_text(encoding="utf-8-sig")
+WFP_CONTROL = (ROOT / "windows/Wfp-Control.ps1").read_text(encoding="utf-8-sig")
 
 
 def test_preflight_is_synchronous_before_native_launch():
@@ -50,3 +51,12 @@ def test_installer_leaves_binaries_and_firewall_intact():
     assert "Copy-Item -LiteralPath $dest -Destination $original" in INSTALLER
     assert "if(Test-Path -LiteralPath $original)" in INSTALLER
     assert "Start-ScheduledTask -TaskName 'AISLite-Protected-Kiro'" in INSTALLER
+
+
+def test_manifest_parsers_allow_spaces_but_require_tab_delimiters():
+    assert "'^[ps]\\s\\S+$'" not in RECONCILER
+    assert "'^[ps]\\t\\S+'" not in WFP_CONTROL
+    assert "$line[1] -ne [char]9" in RECONCILER
+    assert "$line[1] -ne [char]9" in WFP_CONTROL
+    assert "IsPathRooted($value)" in RECONCILER
+    assert "IsPathRooted($value)" in WFP_CONTROL
