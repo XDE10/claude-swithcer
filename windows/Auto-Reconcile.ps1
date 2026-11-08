@@ -34,9 +34,19 @@ function Wfp([hashtable]$Scope,[string[]]$OperationArgs) {
 function Read-Rows([string]$Path) {
     File $Path
     $rows=@([IO.File]::ReadAllLines($Path,[Text.Encoding]::UTF8) | ForEach-Object {
-        $line=$_.TrimStart([char]0xfeff).Trim()
-        if ($line -and !$line.StartsWith('#')) {
-            if ($line -notmatch '^[ps]\s\S+$' -or $line[1] -ne [char]9){throw "Invalid WFP manifest row: $Path"}
+        $line=$_
+        if ($line.Length -gt 0 -and $line[0] -eq [char]0xfeff) {$line=$line.Substring(1)}
+        if ($line.Length -gt 0 -and $line[0] -ne '#') {
+            if ($line.Length -lt 3 -or $line[0] -notin @('p','s') -or
+                $line[1] -ne [char]9 -or $line.Substring(2).IndexOf([char]9) -ge 0 -or
+                $line.IndexOf([char]0) -ge 0) {throw "Invalid WFP manifest row: $Path"}
+            $value=$line.Substring(2)
+            if ([string]::IsNullOrWhiteSpace($value)) {throw "Empty WFP manifest identity: $Path"}
+            if ($line[0] -eq 'p' -and -not [IO.Path]::IsPathRooted($value)) {throw "WFP executable path must be absolute: $Path"}
+            if ($line[0] -eq 's') {
+                try {[void][Security.Principal.SecurityIdentifier]::new($value)}
+                catch {throw "Invalid WFP package SID: $Path"}
+            }
             $line
         }
     })
