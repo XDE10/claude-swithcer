@@ -14,6 +14,7 @@ on:
   pull_request:
     paths:
       - 'windows/Auto-Reconcile.ps1'
+      - 'windows/Wfp-Control.ps1'
       - 'windows/Install-AutoUpdate.ps1'
       - 'windows/Lite-Hidden-TaskHost.vbs'
       - 'tests/test_auto_update_contract.py'
