@@ -117,16 +117,15 @@ struct Scope {
     unsigned identities = 0;
     std::vector<fs::path> executables;
 
-    Scope(const fs::path& root, bool kiro) :
-        helper(root / "bin" / (kiro ? "KiroWfp.exe" : "wfp_guard.exe")),
-        manifest(root / "private" / (kiro ? "kiro-manifest.txt" : "claude-manifest.txt")),
+    explicit Scope(const fs::path& root) :
+        helper(root / "bin" / "wfp_guard.exe"),
+        manifest(root / "private" / "claude-manifest.txt"),
         helperFile(CreateFileW(helper.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr)),
         manifestFile(CreateFileW(manifest.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr)) {
         require(helperFile.value != INVALID_HANDLE_VALUE && manifestFile.value != INVALID_HANDLE_VALUE,
                 "cannot pin WFP files");
-        require(sha256(helper) == (kiro ?
-            "10ce260fec316c54904dc8f4d38d7229bf6cb29a8c50976f0f874e27cd20a4aa" :
-            "881d4854271fb4ecb5d306d5060bdf1acd9fb7358e61965df412913f7fab84c4"),
+        require(sha256(helper) ==
+            "881d4854271fb4ecb5d306d5060bdf1acd9fb7358e61965df412913f7fab84c4",
             "WFP helper hash mismatch");
         std::istringstream input(readFile(manifest, 65536));
         for (std::string line; std::getline(input, line);) {

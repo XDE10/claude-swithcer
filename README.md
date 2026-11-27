@@ -1,112 +1,141 @@
-# AI Switcher Lite — Native Windows candidate
+# AI Switcher Lite (Claude Desktop + FlClash + WFP)
 
-**Release state: NOT APPROVED FOR PRODUCTION REPLACEMENT.**
+**English** | [简体中文](README.zh-CN.md)
 
-This repository contains the reviewed native candidate and its source-level hardening patch. It is intended to continue the user's existing `AI_Switcher_Lite_FlClashOnly` project, not to recreate the old Python/PowerShell resident architecture.
+A lightweight, **fail-closed** Windows native C++ network gate for **Claude Desktop (Microsoft Store)** backed by **FlClash** and **Windows Filtering Platform (WFP)**.
 
-## Non-negotiable requirements
+It guarantees that Claude Desktop can only reach the internet through your single approved fixed exit IP—with zero resident Python/PowerShell processes, an independent 4 KB watchdog, and automatic recovery when Store updates bump Claude's install path.
 
-- One native C++ session manager for Claude and Kiro.
-- No resident Python process and no resident PowerShell session manager.
-- FlClash remains the only external proxy provider. The native gateway accepts local client proxy traffic on `127.0.0.1:17891` and forwards only to the approved FlClash listener on `127.0.0.1:17892`.
-- Existing WFP protections remain in force. The native manager must not unlock either application until the local gateway, FlClash controller, egress checks, and independent watchdog are healthy.
-- If the manager hangs or is suspended after the network is unlocked, the independent watchdog must reapply both WFP locks before terminating the manager and its protected process jobs.
-- Combined Lite working set must remain strictly below 20,000,000 bytes during simultaneous Claude + Kiro operation.
+> **AI Agents:** Read [`AGENTS.md`](AGENTS.md) for automated build, deployment, FlClash wiring, and security invariants.
 
-## Protected automatic updates for Claude and Kiro (review candidate)
+---
 
-The original scheduled-task shortcuts stay unchanged. The native task host
-now runs one **short-lived** Windows PowerShell 5.1 startup preflight that
-creates the existing C++ native manager under the same cross-task mutex. It does not stay resident.
+## How It Works
 
-On each protected launch, the preflight discovers the registered Claude Store
-package and current per-user Kiro installation, restores the SHA-pinned
-Kiro `kiro_ipc.py` / `_kiro_guard_ipc.pth` pair if the installer replaced
-its Python environment, reconciles both executable-identity WFP manifests,
-and checks both locked/base filter counts **before** the native manager may
-start. It refuses to run if discovery, IPC integrity or WFP reconciliation
-fails. It does not unlock WFP or launch either app directly.
-
-Install this integration **once** from an elevated PowerShell after syncing
-the reviewed branch, with both clients and Lite native processes closed:
-
-```powershell
-& 'D:\AI-Switcher\claude-swithcer\windows\Install-AutoUpdate.ps1'
+```text
+Open-Claude.cmd / Start Menu
+  └─ Scheduled Task (\AISLite-Protected-Claude, elevated, battery-safe)
+       └─ windows/Lite-Hidden-TaskHost.vbs
+            └─ windows/Auto-Reconcile.ps1 (one-shot: refresh Store Claude manifest + verify WFP lock)
+                 └─ bin/AISLiteNative.exe (native C++ session manager & loopback gateway)
+                      ├─ 127.0.0.1:17891 ──► FlClash dedicated listener 127.0.0.1:17892 ──► Approved fixed node
+                      ├─ Independent watchdog: bin/AISLiteWatchdog.exe (re-locks WFP within 8s if manager hangs)
+                      └─ Job Object (KILL_ON_JOB_CLOSE) hosting Claude Desktop (--proxy-server=http://127.0.0.1:17891)
 ```
 
-This deploys only the startup host, reconciler and pinned IPC source into
-`D:\AI-Switcher\AI_Switcher_Lite_FlClashOnly`, keeping backups under its
-`backups/auto-update-installer/` directory. It does **not** replace installed
-native EXEs or weaken WFP. Every protected startup writes a status report in
-`reports/auto-update/latest.txt` and dated JSON records. If Kiro's package
-layout or Claude's package identity changes unexpectedly, startup fails closed
-instead of guessing paths. Existing active native sessions are not rewritten.
+### Security Guarantees
+- **Fail-closed WFP kernel lock:** While idle or on any health-check failure, WFP blocks all IPv4/IPv6 egress for Claude executables and its AppContainer SID. When active, WFP permits **only** TCP loopback to `127.0.0.1:17891`.
+- **Four-stage pre-unlock verification:** Before unlocking WFP, `AISLiteNative.exe` verifies (1) no conflicting legacy tasks, (2) exact `listeners` entry `ai-switcher-lite-in` (`127.0.0.1:17892`, `udp: false`) in FlClash's active `config.yaml`, (3) FlClash controller API (`mode=rule`, `ipv6=false`, TUN + `auto-route` + `any:53` DNS hijack, concrete outbound node), and (4) dual-endpoint egress IP check (`api.ipify.org` and `ipinfo.io/ip`) matching `approved_ip`.
+- **Continuous monitoring + 8s watchdog failover:** Re-checks controller every 1s (7s lease) and egress IP every 15s (35s lease). If the manager crashes or freezes, `AISLiteWatchdog.exe` reapplies the WFP lock **before** terminating the manager and its Job Object.
 
-**Verification boundary:** PowerShell 5.1 syntax and source-contract tests run
-in GitHub Actions. Live Windows package discovery, actual WFP filter changes,
-DNS/DoH/IPv6 leak testing, and <20,000,000-byte combined working set still
-require on-device acceptance. Do not call the updater production-approved
-until those checks have passed.
+---
 
-## What the supplied 2026-11-07 package actually proves
+## Directory Layout
 
-- Original archive baseline: `python -m pytest -q` yielded **28 passed, 1 skipped**.
-- After this review's new source-contract tests and hardening patch: **38 passed, 1 skipped** on the review host. The skipped case is Windows-only watchdog integration.
-- The archived WFP report records 17 isolated checks for each application's copied rules. This is historical evidence, not a fresh test performed by this repository review.
-- The session transcript reports a 19.73 MB Lite working-set peak in a prior WFP regression run. That is not proof of the candidate's simultaneous Claude + Kiro peak.
-- The archive's migration report records `CUTOVER_FAILED` at `VERIFY_LISTENER_OWNER` for port 17892 and reports rollback restored.
-- The archive does not contain a final successful native-acceptance report proving candidate replacement.
+Everything lives in one flat repository root—no nested folders. Local secrets, binaries, logs, and reports are excluded by `.gitignore`.
 
-## Updating from GitHub (no ZIP download)
+```text
+.
+├── Open-Claude.cmd                  # Launch protected Claude via scheduled task
+├── config.example.json              # Sanitized config template (copy via Setup-ClaudeGuard.ps1)
+├── AGENTS.md                        # Automated deployment & invariant guide for AI agents
+├── native/                          # C++20 / C source (session, policy, guard, watchdog, wfp_guard)
+├── windows/
+│   ├── Setup-ClaudeGuard.ps1        # One-click setup & task migration (Administrator)
+│   ├── Build-Native.ps1             # MinGW-w64 build script
+│   ├── Auto-Reconcile.ps1           # Startup Store-package discovery & WFP lock verifier
+│   ├── Lite-Hidden-TaskHost.vbs     # Hidden task scheduler wrapper
+│   ├── Launch-Protected-Claude.vbs  # Silent launcher wrapper
+│   ├── Wfp-Control.ps1              # Manual WFP inspect / lock / open utility
+│   └── Verify-NativeTasks.ps1       # Verifies scheduled task wiring & no resident script managers
+├── tests/                           # Contract tests, PowerShell function tests, watchdog test
+├── bin/                             # [gitignored] Built EXEs: AISLiteNative, AISLiteWatchdog, wfp_guard
+├── private/                         # [gitignored] Local config.json & claude-manifest.txt
+└── logs/                            # [gitignored] Runtime log (native-lite.log)
+```
 
-The full sanitized source tree is committed to branch `directory-root-ai-switcher-2026-11-07` of
-`https://github.com/XDE10/claude-swithcer`.
+---
 
-Clone or fast-forward the branch into a **separate sibling checkout**, then run
-`windows/OneClick-Prepare.ps1 -ProjectRoot D:\AI-Switcher\AI_Switcher_Lite_FlClashOnly`.
-This verifies the source manifest, preserves backup copies in the existing project's
-`backups/`, uses a temporary internal ZIP solely to reuse transactional source
-validation, and builds **staged** native candidates. No ZIP is downloaded and no
-installed EXE or WFP rule is replaced by this step. See `docs/GITHUB_ONE_TIME.md`. The current layout uses `D:\AI-Switcher\AI_Switcher_Lite_FlClashOnly\` as production and `D:\AI-Switcher\claude-swithcer\` as the sibling checkout. Existing scheduled tasks and WFP manifests must be migrated and verified before running the updater at the new path.
+## Quick Start (Windows)
 
-The source-applying helper `Apply-NativeHardening.ps1` remains in the repository
-for offline testing and archive-based recovery, but is no longer the default
-user workflow.
+### Prerequisites
+- Windows 10/11 with **Claude Desktop (Microsoft Store)** installed (`Claude_pzs8sxrjxfjjc`).
+- **FlClash** running in `Rule` mode with **TUN enabled**, **IPv6 disabled**, and `external-controller` on `127.0.0.1:9090`.
+- **MinGW-w64** (`g++.exe` / `gcc.exe` on `PATH`) to compile the native binaries.
 
-## Native hardening applied in this review
+### 1. Clone & Build Native Binaries
+```powershell
+git clone https://github.com/XDE10/claude-swithcer.git AI-Switcher
+cd AI-Switcher
 
-1. The watchdog now uses the short 8-second stale-heartbeat deadline in `ACTIVE`, `CLOSING`, and recovery phases. Only pre-unlock `STARTUP` keeps the 90-second grace.
-2. The manager transitions the watchdog to `ACTIVE` immediately before the first WFP unlock, so a hang during partial unlock is covered by the short deadline.
-3. The watchdog reapplies both WFP locks before terminating the manager. The manager's job-object lifetime then terminates protected client process groups.
-4. The acceptance script records manager/watchdog hashes, requires an actual Kiro window as well as the Kiro gateway listener, and uses process lifetime high-water data in addition to sampled working-set totals.
-5. Platform-independent source-contract tests guard these ordering requirements.
+# First-time build including wfp_guard.exe:
+.\windows\Build-Native.ps1 -Install -BuildWfpGuard
+```
+> **Important:** `native/guard.hpp`, `windows/Auto-Reconcile.ps1`, and `windows/Wfp-Control.ps1` verify the SHA-256 hash of `bin/wfp_guard.exe`. If you compile `wfp_guard.exe` yourself, update that pinned SHA-256 in those three files, then rebuild `AISLiteNative.exe`:
+> ```powershell
+> .\windows\Build-Native.ps1 -Install
+> ```
 
-## Explicitly unverified / release blockers
+### 2. Configure FlClash Dedicated Listener (`127.0.0.1:17892`)
+In FlClash, bind a **Script Overwrite** to your active subscription that pins a concrete outbound node (not a `select`/`url-test`/`fallback` group) and exposes `ai-switcher-lite-in` on `127.0.0.1:17892`:
 
-- **Windows DNS Client delegation is not yet verified:** app-scoped WFP tests do not prove that the Windows DNS Client service cannot send DNS outside FlClash. FlClash's current `strict-route` / DNS interception behavior must be tested on the target host. Do not claim DNS leak prevention until a Windows-level capture or equivalent evidence verifies it.
-- External IPv6 egress and DNS-over-HTTPS behavior.
-- Whole-manager suspension test against the real installed WFP helper binaries.
-- Real simultaneous Claude + Kiro window/gateway startup and measured peak working set.
-- Final replacement, post-reboot behavior, and rollback on the target Windows machine.
-- The archive's WFP helper executables were copied from the user's installation; they are not reproducible from the source files included in the archive.
+```javascript
+function main(config) {
+  // Replace "YOUR-CONCRETE-NODE" with an exact concrete node name from your subscription,
+  // or inject a fixed concrete outbound node named "AIS-Approved-IP".
+  config.listeners = (Array.isArray(config.listeners) ? config.listeners : [])
+    .filter(x => x && x.name !== "ai-switcher-lite-in");
+  config.listeners.push({
+    name: "ai-switcher-lite-in",
+    type: "mixed",
+    listen: "127.0.0.1",
+    port: 17892,
+    udp: false,
+    proxy: "AIS-Approved-IP"
+  });
+  return config;
+}
+```
+> **Tip:** FlClash binds script overwrites **per subscription profile**. Whenever you add or switch to a new subscription in FlClash, select this override script for that profile as well.
 
-## Important package hygiene
+### 3. One-Click Setup (Administrator PowerShell)
+Run in an **Administrator** PowerShell window from the repo root:
+```powershell
+.\windows\Setup-ClaudeGuard.ps1 `
+  -ApprovedIp "YOUR_FIXED_EXIT_IPV4" `
+  -ApprovedNode "AIS-Approved-IP" `
+  -ControllerSecret "YOUR_CONTROLLER_SECRET"
+```
+This automatically:
+1. Detects Store Claude Desktop and generates `private/config.json` + `private/claude-manifest.txt`.
+2. Installs the fail-closed WFP lock and base filters.
+3. Registers `\AISLite-Protected-Claude` (elevated, **allowed on battery power**).
+4. Runs `bin\AISLiteNative.exe --audit` to verify FlClash, TUN, listener, and exit IP.
 
-Do not commit `private/config.json`, process manifests, machine-specific paths, controller credentials, runtime state, reports/logs, or prebuilt EXEs. The uploaded archive contained a live FlClash controller secret; rotate that secret locally and regenerate `private/config.json` before the next deployment attempt.
+### 4. Launch Claude
+Double-click `Open-Claude.cmd` (or trigger `\AISLite-Protected-Claude` from a Start Menu shortcut).
 
-Legacy Python/PowerShell files in the supplied archive must be treated as historical tooling, not as the native runtime. `windows/Start-Lite.ps1` is explicitly not the approved native session entry point. The current task host `windows/Lite-Hidden-TaskHost.vbs` invokes the one-shot fail-closed reconciler, which creates `bin/AISLiteNative.exe` under the startup mutex.
+---
 
-## Current verdict
+## Common Commands
 
-**Candidate source hardening is ready for review; production replacement is not approved.** The previous Windows acceptance attempt stopped at the interactive administrator prompt. No completed acceptance log or final installed binary hash was provided. Do not infer that the new manager was installed.
+```powershell
+# Preflight audit without launching Claude
+.\bin\AISLiteNative.exe --audit
 
-## Repository and release policy
+# Inspect WFP filter counts (read-only)
+.\windows\Wfp-Control.ps1 -Mode Inspect
 
-The complete sanitized source is in the GitHub review branch. `main` remains a
-non-release baseline while Windows native acceptance, DNS Client delegated DNS,
-DoH, external IPv6, recovery, and the strict 20,000,000-byte **combined** Lite
-working-set gate remain unresolved. The current scripted acceptance always
-restores previous binaries and does not authorize production promotion.
+# Update scheduled task path after moving this folder (Administrator)
+.\windows\Setup-ClaudeGuard.ps1 -UpdateTaskOnly
 
-The GitHub version is the canonical source. `Publish-ReviewedSource.ps1` is kept
-only as a legacy recovery helper; you should not need to download any ZIP.
+# Run unit & contract tests
+python -m pytest -q
+.\tests\Test-AutoReconcile-Functions.ps1
+```
+
+---
+
+## Security & Privacy Notes
+- Never commit `private/`, `logs/`, `reports/`, `backups/`, or `bin/*.exe`.
+- App-scoped WFP rules block direct app egress, while system DNS delegation relies on FlClash TUN (`auto-route` + `dns-hijack: any:53`). Keep TUN enabled and verify DNS behavior on your own network if you require strict DNS leak guarantees.

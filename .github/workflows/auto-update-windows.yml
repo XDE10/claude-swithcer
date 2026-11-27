@@ -1,24 +1,10 @@
-name: Protected auto-update preflight checks
+name: Claude Switcher Windows Preflight Checks
 on:
   push:
     branches:
+      - main
       - directory-root-ai-switcher-2026-11-07
-    paths:
-      - 'windows/Auto-Reconcile.ps1'
-      - 'windows/Wfp-Control.ps1'
-      - 'windows/Install-AutoUpdate.ps1'
-      - 'windows/Lite-Hidden-TaskHost.vbs'
-      - 'tests/test_auto_update_contract.py'
-      - 'tests/Test-AutoReconcile-Functions.ps1'
-      - '.github/workflows/auto-update-windows.yml'
   pull_request:
-    paths:
-      - 'windows/Auto-Reconcile.ps1'
-      - 'windows/Wfp-Control.ps1'
-      - 'windows/Install-AutoUpdate.ps1'
-      - 'windows/Lite-Hidden-TaskHost.vbs'
-      - 'tests/test_auto_update_contract.py'
-      - 'tests/Test-AutoReconcile-Functions.ps1'
 jobs:
   windows-powershell5:
     runs-on: windows-latest
@@ -27,7 +13,13 @@ jobs:
       - name: Parse Windows PowerShell 5.1 scripts
         shell: powershell
         run: |
-          foreach ($file in @('windows/Auto-Reconcile.ps1', 'windows/Install-AutoUpdate.ps1', 'windows/Wfp-Control.ps1')) {
+          foreach ($file in @(
+            'windows/Auto-Reconcile.ps1',
+            'windows/Wfp-Control.ps1',
+            'windows/Setup-ClaudeGuard.ps1',
+            'windows/Build-Native.ps1',
+            'windows/Verify-NativeTasks.ps1'
+          )) {
             $tokens = $null
             $parseErrors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path, [ref]$tokens, [ref]$parseErrors)
@@ -41,8 +33,8 @@ jobs:
         shell: powershell
         run: |
           & ./tests/Test-AutoReconcile-Functions.ps1
-      - name: Run auto-update source contracts
+      - name: Run source contract tests
         shell: pwsh
         run: |
           python -m pip install -q pytest
-          python -m pytest -q tests/test_auto_update_contract.py
+          python -m pytest -q tests/test_auto_update_contract.py tests/test_native_hardening_contract.py

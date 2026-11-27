@@ -4,21 +4,20 @@
 param(
     [ValidateSet('Inspect','Lock','Open')][string]$Mode='Inspect',
     [switch]$Apply,
-    [string]$Root=(Split-Path -Parent $PSScriptRoot),
+    [string]$Root='',
     [string]$ReadyFile='',
     [int]$ExpectedPid=0
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
+if ([string]::IsNullOrWhiteSpace($Root)) { $Root = Split-Path -Parent $PSScriptRoot }
 $bin=Join-Path $Root 'bin'
 $trustedHashes=@{
     'wfp_guard.exe'='881d4854271fb4ecb5d306d5060bdf1acd9fb7358e61965df412913f7fab84c4'
-    'KiroWfp.exe'='10ce260fec316c54904dc8f4d38d7229bf6cb29a8c50976f0f874e27cd20a4aa'
 }
 
 $manifests=@(
-    @{exe=(Join-Path $bin 'wfp_guard.exe'); manifest=(Join-Path $Root 'private\claude-manifest.txt')},
-    @{exe=(Join-Path $bin 'KiroWfp.exe'); manifest=(Join-Path $Root 'private\kiro-manifest.txt')}
+    @{exe=(Join-Path $bin 'wfp_guard.exe'); manifest=(Join-Path $Root 'private\claude-manifest.txt')}
 )
 function Run-Native([string]$Exe,[string[]]$Arguments){
     if(-not (Test-Path -LiteralPath $Exe -PathType Leaf)){throw 'WFP executable missing'}
@@ -106,7 +105,6 @@ if($Mode -eq 'Open'){
             $n=Count-Lines $item.manifest
             $st=Run-Native $item.exe @('install',$item.manifest,'17891')
             $base=Run-Native $item.exe @('status')
-            # Kiro has variable number of filters per identity, so only demand nonzero.
             if([int]$base.filters -lt ($n*2)){throw 'WFP base filter count incomplete'}
         }
         # The old filters are already present. Still no direct outbounds allowed.
@@ -119,7 +117,7 @@ if($Mode -eq 'Open'){
         }
         exit 0
     } catch {
-        # Fail closed by reinstalling both emergency locks, even if one failed.
+        # Fail closed by reinstalling the emergency lock.
         $err=$_
         foreach($item in $manifests){try{$null=Run-Native $item.exe @('lock',$item.manifest,'17891')}catch{}}
         throw $err

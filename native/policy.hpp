@@ -76,7 +76,7 @@ inline std::string scalar(std::string value) {
 
 struct Settings {
     fs::path yaml;
-    std::array<fs::path, 2> clients;
+    fs::path claude;
     std::string ip, node, secret;
     unsigned short controller;
 
@@ -113,9 +113,8 @@ struct Settings {
                 !(first == 198 && (second == 18 || second == 19 || (a >> 8) == 0xc63364)) &&
                 (a >> 8) != 0xcb0071, "public exit required");
         yaml = utf8Path(config.at("flclash_config_file").get<std::string>());
-        clients = {utf8Path(config.at("claude_exe").get<std::string>()),
-                   utf8Path(config.at("kiro_exe").get<std::string>())};
-        require(yaml.is_absolute() && clients[0].is_absolute() && clients[1].is_absolute(),
+        claude = utf8Path(config.at("claude_exe").get<std::string>());
+        require(yaml.is_absolute() && claude.is_absolute(),
                 "absolute configuration paths required");
     }
 };

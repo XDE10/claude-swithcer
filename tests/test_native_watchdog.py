@@ -18,13 +18,13 @@ class WatchScope(ctypes.Structure):
 class WatchState(ctypes.Structure):
     _fields_ = [
         ('progress', ctypes.c_longlong), ('phase', wintypes.LONG),
-        ('log', ctypes.c_wchar * 2048), ('scope', WatchScope * 2),
+        ('log', ctypes.c_wchar * 2048), ('scope', WatchScope),
     ]
 
 
 @unittest.skipUnless(os.name == 'nt', 'Windows watchdog integration')
 class NativeWatchdogTest(unittest.TestCase):
-    def test_stale_parent_is_killed_after_two_recovery_actions(self):
+    def test_stale_parent_is_killed_after_recovery(self):
         kernel = ctypes.WinDLL('kernel32', use_last_error=True)
         kernel.CreateFileMappingW.argtypes = (
             wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
@@ -62,18 +62,17 @@ class NativeWatchdogTest(unittest.TestCase):
                 state.phase = 1
                 state.progress = kernel.GetTickCount64() - 7900
                 cmd = str(Path(os.environ['SystemRoot']) / 'System32' / 'cmd.exe')
-                for i in range(2):
-                    state.scope[i].helper = cmd
-                    state.scope[i].command = f'"{cmd}" /d /c echo done>"{directory / str(i)}"'
+                marker = directory / 'recovered'
+                state.scope.helper = cmd
+                state.scope.command = f'"{cmd}" /d /c echo done>"{marker}"'
                 startup = subprocess.STARTUPINFO(lpAttributeList={'handle_list': [parent, mapping]})
                 watcher = subprocess.Popen(f'"{executable}" {parent} {mapping}',
                     executable=str(executable), startupinfo=startup, close_fds=True)
                 self.addCleanup(lambda: watcher.kill() if watcher.poll() is None else None)
                 self.assertEqual(watcher.wait(timeout=10), 0)
                 self.assertEqual(dummy.wait(timeout=3), 3)
-                for i in range(2):
-                    self.assertEqual((directory / str(i)).read_text().strip(), 'done')
-                self.assertIn('reapplied both', (directory / 'watchdog.log').read_text())
+                self.assertEqual(marker.read_text().strip(), 'done')
+                self.assertIn('reapplied the WFP lock', (directory / 'watchdog.log').read_text())
             finally:
                 kernel.UnmapViewOfFile(view)
                 kernel.CloseHandle(parent)

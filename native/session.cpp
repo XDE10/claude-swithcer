@@ -289,22 +289,18 @@ static void verifyLegacyInChild(const fs::path& executable) {
     require(GetExitCodeProcess(child.value, &result) && result == 0, "legacy task audit failed");
 }
 
-static bool lockScopes(const std::array<Scope, 2>& scopes) {
-    bool locked = true;
-    for (const auto& scope : scopes) {
-        try {
-            scope.call(L"lock");
-            require(scope.call(L"status-lock") == 2 * scope.identities, "WFP lock incomplete");
-        } catch (...) { locked = false; }
-    }
-    return locked;
+static bool lockScope(const Scope& scope) {
+    try {
+        scope.call(L"lock");
+        return scope.call(L"status-lock") == 2 * scope.identities;
+    } catch (...) { return false; }
 }
 
 struct Watchdog {
     Handle mapping, process;
     WatchState* state = nullptr;
 
-    Watchdog(const fs::path& root, const std::array<Scope, 2>& scopes) {
+    Watchdog(const fs::path& root, const Scope& scope) {
         SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
         mapping.value = CreateFileMappingW(INVALID_HANDLE_VALUE, &inherit, PAGE_READWRITE, 0,
                                            sizeof(WatchState), nullptr);
@@ -312,7 +308,7 @@ struct Watchdog {
         state = static_cast<WatchState*>(MapViewOfFile(mapping.value, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(WatchState)));
         require(state, "watchdog state unavailable");
         try {
-            initialize(root, scopes);
+            initialize(root, scope);
         } catch (...) {
             UnmapViewOfFile(state);
             throw;
@@ -329,29 +325,24 @@ struct Watchdog {
         return InterlockedCompareExchange(&state->phase, WATCH_CLOSING, WATCH_STARTUP) == WATCH_STARTUP;
     }
 
-    void initialize(const fs::path& root, const std::array<Scope, 2>& scopes) {
+    void initialize(const fs::path& root, const Scope& scope) {
         const auto copy = [](auto& target, const std::wstring& text) {
             require(text.size() < std::size(target), "watchdog path too long");
             std::copy(text.c_str(), text.c_str() + text.size() + 1, target);
         };
         copy(state->log, (root / "logs/native-lite.log").wstring());
-        for (unsigned i = 0; i < scopes.size(); ++i) {
-            copy(state->scope[i].helper, scopes[i].helper.wstring());
-            copy(state->scope[i].command, quote(scopes[i].helper) + L" lock " +
-                quote(scopes[i].manifest) + L" 17891");
-        }
+        copy(state->scope.helper, scope.helper.wstring());
+        copy(state->scope.command, quote(scope.helper) + L" lock " + quote(scope.manifest) + L" 17891");
         const auto me = GetCurrentProcess();
         Handle parent;
         require(DuplicateHandle(me, me, me, &parent.value, PROCESS_TERMINATE | SYNCHRONIZE,
                                 TRUE, 0), "watchdog parent handle failed");
-        Handle pins[4];
-        for (unsigned i = 0; i < scopes.size(); ++i) {
-            require(DuplicateHandle(me, scopes[i].helperFile.value, me, &pins[2*i].value, 0, TRUE,
-                                    DUPLICATE_SAME_ACCESS) &&
-                    DuplicateHandle(me, scopes[i].manifestFile.value, me, &pins[2*i+1].value, 0, TRUE,
-                                    DUPLICATE_SAME_ACCESS), "watchdog file pin failed");
-        }
-        HANDLE handles[] = {parent.value, mapping.value, pins[0].value, pins[1].value, pins[2].value, pins[3].value};
+        Handle helperPin, manifestPin;
+        require(DuplicateHandle(me, scope.helperFile.value, me, &helperPin.value, 0, TRUE,
+                                DUPLICATE_SAME_ACCESS) &&
+                DuplicateHandle(me, scope.manifestFile.value, me, &manifestPin.value, 0, TRUE,
+                                DUPLICATE_SAME_ACCESS), "watchdog file pin failed");
+        HANDLE handles[] = {parent.value, mapping.value, helperPin.value, manifestPin.value};
         SIZE_T size = 0;
         InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
         require(size != 0, "watchdog handle list size failed");
@@ -380,18 +371,16 @@ struct Watchdog {
     }
 };
 
-static int session(const fs::path& root, const fs::path& executable, const Settings& settings, Log& log, int client) {
+static int session(const fs::path& root, const fs::path& executable, const Settings& settings, Log& log) {
     const std::wstring prefix = L"Local\\AISLiteNative-" +
         std::to_wstring(std::hash<std::wstring>{}(root.wstring()));
     Handle mutex(CreateMutexW(nullptr, FALSE, (prefix + L"-owner").c_str()));
     require(mutex.value, "session mutex unavailable");
-    Handle claude(CreateEventW(nullptr, FALSE, FALSE, (prefix + L"-claude").c_str()));
-    Handle kiro(CreateEventW(nullptr, FALSE, FALSE, (prefix + L"-kiro").c_str()));
-    require(claude.value && kiro.value, "session event unavailable");
-    const std::array<HANDLE, 2> requests{claude.value, kiro.value};
+    Handle request(CreateEventW(nullptr, FALSE, FALSE, (prefix + L"-claude").c_str()));
+    require(request.value, "session event unavailable");
     const auto ownership = WaitForSingleObject(mutex.value, 0);
     if (ownership == WAIT_TIMEOUT) {
-        require(SetEvent(requests[client]), "session request failed");
+        require(SetEvent(request.value), "session request failed");
         return 0;
     }
     require(ownership == WAIT_OBJECT_0 || ownership == WAIT_ABANDONED, "session mutex failed");
@@ -401,72 +390,55 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
     } release{mutex.value};
 
     verifyLegacyInChild(executable);
-    const std::array<Scope, 2> scopes{Scope(root, false), Scope(root, true)};
-    for (unsigned i = 0; i < scopes.size(); ++i) {
-        require(fs::is_regular_file(settings.clients[i]) &&
-            std::any_of(scopes[i].executables.begin(), scopes[i].executables.end(),
-                [&](const auto& item) { return samePath(item, settings.clients[i]); }),
-            "configured app outside WFP manifest");
-        require(scopes[i].call(L"status-lock") == 2 * scopes[i].identities, "persistent lock missing");
-        require(!running(settings.clients[i]), "close existing protected app before starting");
-    }
+    const Scope scope(root);
+    require(fs::is_regular_file(settings.claude) &&
+        std::any_of(scope.executables.begin(), scope.executables.end(),
+            [&](const auto& item) { return samePath(item, settings.claude); }),
+        "configured app outside WFP manifest");
+    require(scope.call(L"status-lock") == 2 * scope.identities, "persistent lock missing");
+    require(!running(settings.claude), "close existing protected app before starting");
 
-    Watchdog watchdog(root, scopes);
+    Watchdog watchdog(root, scope);
     Gate gate(settings, log);
-    const std::array<Handle, 2> jobs{Handle(CreateJobObjectW(nullptr, nullptr)),
-                                     Handle(CreateJobObjectW(nullptr, nullptr))};
+    Handle job(CreateJobObjectW(nullptr, nullptr));
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    for (const auto& job : jobs)
-        require(job.value && SetInformationJobObject(job.value, JobObjectExtendedLimitInformation,
-            &limits, sizeof(limits)), "cannot create protected process group");
+    require(job.value && SetInformationJobObject(job.value, JobObjectExtendedLimitInformation,
+        &limits, sizeof(limits)), "cannot create protected process group");
     gate.watch = watchdog.state;
     bool mustLock = false;
     try {
         mustLock = true;
-        for (const auto& scope : scopes) {
-            scope.call(L"install");
-            require(scope.call(L"status") >= 2 * scope.identities, "incomplete WFP base");
-        }
+        scope.call(L"install");
+        require(scope.call(L"status") >= 2 * scope.identities, "incomplete WFP base");
         gate.start();
         require(listenerOwner(17891) == GetCurrentProcessId(), "gateway owner mismatch");
         require(gate.safe() && watchdog.alive(), "gateway or watchdog not verified before unlock");
-        /* From the first unlock onward, a hung/suspended manager must trigger
-           the watchdog's short deadline, including during partial unlock. */
+        // Once unlock starts, a hung manager must trigger the watchdog's short deadline.
         watchdog.beat();
         require(InterlockedCompareExchange(&watchdog.state->phase, WATCH_ACTIVE, WATCH_STARTUP) == WATCH_STARTUP,
                 "watchdog already recovering");
-        for (const auto& scope : scopes) {
-            scope.call(L"unlock");
-            require(scope.call(L"status-lock") == 0 &&
-                scope.call(L"status") >= 2 * scope.identities, "WFP unlock verification failed");
-        }
+        scope.call(L"unlock");
+        require(scope.call(L"status-lock") == 0 &&
+            scope.call(L"status") >= 2 * scope.identities, "WFP unlock verification failed");
         require(gate.safe() && watchdog.alive(), "gateway or watchdog not verified before app launch");
-        startApp(settings.clients[client], jobs[client].value);
-        log.write(client == 1 ? "Kiro started" : "Claude started");
-        std::array<long long, 2> lastSeen{0, 0};
-        lastSeen[client] = now();
+        startApp(settings.claude, job.value);
+        log.write("Claude started");
+        auto lastSeen = now();
         auto nextInventory = now();
         while (!gate.failed) {
             watchdog.beat();
             if (!gate.fresh()) { gate.stop("verification lease expired"); break; }
             gate.acceptClients();
-            for (unsigned i = 0; i < requests.size(); ++i) {
-                if (gate.safe() && WaitForSingleObject(requests[i], 0) == WAIT_OBJECT_0) {
-                    try {
-                        startApp(settings.clients[i], jobs[i].value);
-                        lastSeen[i] = now();
-                        log.write(i == 1 ? "Kiro requested" : "Claude requested");
-                    } catch (const std::runtime_error& error) {
-                        gate.stop(error.what());
-                    } catch (...) { gate.stop("additional app launch failed"); }
-                }
+            if (gate.safe() && WaitForSingleObject(request.value, 0) == WAIT_OBJECT_0) {
+                startApp(settings.claude, job.value);
+                lastSeen = now();
+                log.write("Claude requested");
             }
             if (now() >= nextInventory) {
                 require(watchdog.alive(), "independent watchdog stopped");
-                for (unsigned i = 0; i < requests.size(); ++i)
-                    if (running(settings.clients[i])) lastSeen[i] = now();
-                if (now() - std::max(lastSeen[0], lastSeen[1]) > 30000) break;
+                if (running(settings.claude)) lastSeen = now();
+                if (now() - lastSeen > 30000) break;
                 nextInventory = now() + 1000;
             }
             std::this_thread::sleep_for(40ms);
@@ -482,11 +454,9 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
         WaitForSingleObject(watchdog.process.value, 45000);
         return 3;
     }
-    const bool locked = !mustLock || lockScopes(scopes);
+    const bool locked = !mustLock || lockScope(scope);
     if (gate.failed) {
-        bool terminated = true;
-        for (const auto& job : jobs)
-            if (!TerminateJobObject(job.value, 1)) terminated = false;
+        const bool terminated = TerminateJobObject(job.value, 1);
         log.write(terminated ? "protected process group terminated" : "protected process cleanup failed");
     }
     log.write(locked ? "WFP locked; session ended" : "emergency lock could not be confirmed");
@@ -501,7 +471,7 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
 int wmain(int argc, wchar_t** argv) {
     if (argc != 2) return 2;
     const std::wstring_view mode(argv[1]);
-    if (mode != L"Claude" && mode != L"Kiro" && mode != L"--audit" && mode != L"--legacy-audit") return 2;
+    if (mode != L"Claude" && mode != L"--audit" && mode != L"--legacy-audit") return 2;
     wchar_t self[32768];
     if (!GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self)))) return 2;
     const fs::path executable(self);
@@ -525,7 +495,7 @@ int wmain(int argc, wchar_t** argv) {
             require(GetProcessMemoryInfo(GetCurrentProcess(), &info, sizeof(info)), "memory measurement failed");
             std::cout << "NATIVE_PREFLIGHT_OK peak_working_set_bytes=" << info.PeakWorkingSetSize << "\n";
             result = 0;
-        } else result = session(root, executable, settings, log, mode == L"Kiro" ? 1 : 0);
+        } else result = session(root, executable, settings, log);
     } catch (const NetworkError& error) {
         log.write("network transport error " + std::to_string(error.code));
     } catch (const std::runtime_error& error) {

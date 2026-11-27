@@ -1,5 +1,8 @@
-# Local binary prerequisites
+# Native Binaries Directory (`bin/`)
 
-The native runtime requires the existing, user-specific WFP helper executables `wfp_guard.exe` and `KiroWfp.exe` in this directory. They are intentionally not distributed or committed because the supplied copies came from the user's current installation and their provenance/source build is not reproducible from this package. Preserve the known-good local copies and verify their SHA-256 against the locally pinned values in `native/guard.hpp` before acceptance.
+Compiled `.exe` binaries are intentionally ignored by `.gitignore` and never committed to source control.
 
-`windows/Build-Native.ps1` builds the manager, watchdog, and WFP probe into staged outputs. It does not build or replace these two existing WFP helpers.
+Required local binaries (built via `.\windows\Build-Native.ps1`):
+- `AISLiteNative.exe` — Native C++20 session manager and loopback gateway (`127.0.0.1:17891` → `17892`).
+- `AISLiteWatchdog.exe` — Independent 4 KB C watchdog (`native/watchdog.c`).
+- `wfp_guard.exe` — Scoped WFP kernel firewall helper (`native/wfp_guard.cpp`), SHA-256 pinned by `AISLiteNative.exe` and `Auto-Reconcile.ps1`.

@@ -45,7 +45,7 @@ if ($results.hostScriptExists) {
             $reconcileText.Contains('Start-Process -FilePath $nativeExe')
     }
 }
-foreach ($client in @('Claude','Kiro')) {
+foreach ($client in @('Claude')) {
     $name = "AISLite-Protected-$client"
     $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
     $entry = [ordered]@{ name = $name; exists = [bool]$task; enabled = $false; actionMatches = $false; principal = $null; logonType = $null; runLevel = $null }

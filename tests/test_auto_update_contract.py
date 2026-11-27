@@ -1,14 +1,11 @@
-"""Source contracts for the non-resident, fail-closed update preflight.
-
-These checks do not replace live Windows WFP and startup acceptance.
-"""
+"""Source contracts for the non-resident, fail-closed startup preflight and setup scripts."""
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = (ROOT / "windows/Lite-Hidden-TaskHost.vbs").read_text(encoding="utf-8-sig")
 RECONCILER = (ROOT / "windows/Auto-Reconcile.ps1").read_text(encoding="utf-8-sig")
-INSTALLER = (ROOT / "windows/Install-AutoUpdate.ps1").read_text(encoding="utf-8-sig")
 WFP_CONTROL = (ROOT / "windows/Wfp-Control.ps1").read_text(encoding="utf-8-sig")
+SETUP = (ROOT / "windows/Setup-ClaudeGuard.ps1").read_text(encoding="utf-8-sig")
 
 
 def test_preflight_is_synchronous_before_native_launch():
@@ -24,33 +21,24 @@ def test_reconciler_does_not_bypass_protection():
     assert "Get-AppxPackage -Name Claude" in RECONCILER
     assert "PackageFamilyName -eq 'Claude_pzs8sxrjxfjjc'" in RECONCILER
     assert "Read-Rows" in RECONCILER
-    assert "Manifest $scopes[0].manifest" in RECONCILER
-    assert "Manifest $scopes[1].manifest" in RECONCILER
+    assert "Manifest $scope.manifest (Exes $claudeRoot)" in RECONCILER
     assert "Wfp $scope @('lock',$scope.manifest,'17891')" in RECONCILER
     assert "Wfp $scope @('install',$scope.manifest,'17891')" in RECONCILER
     assert "READY_LOCKED" in RECONCILER
     assert "ACTIVE_SESSION_UNCHANGED" in RECONCILER
     assert "exit 1" in RECONCILER
     assert "Wfp $scope @('unlock')" not in RECONCILER
-    assert "Start-Process -FilePath $kiroExe" not in RECONCILER
+    assert "KiroCrew" not in RECONCILER
+    assert "kiro_ipc" not in RECONCILER
 
 
-def test_kiro_ipc_reinstallation_is_pinned_and_install_local():
-    assert "site-packages" in RECONCILER
-    assert "_kiro_guard_ipc.pth" in RECONCILER
-    assert "'import kiro_ipc'" in RECONCILER
-    assert "70d4e92149668048f8c059ed6819783cd13f1f48175f671fd9ee990077e03030" in RECONCILER
-    assert "Hash $module" in RECONCILER
-
-
-def test_installer_leaves_binaries_and_firewall_intact():
-    assert "$files=@('windows\Auto-Reconcile.ps1','windows\Wfp-Control.ps1','windows\Lite-Hidden-TaskHost.vbs','windows\Verify-NativeTasks.ps1','app\kiro_ipc.py')" in INSTALLER
-    assert "Wfp $scope" not in INSTALLER
-    assert "Get-ScheduledTask" in INSTALLER
-    assert "Auto-Reconcile.ps1" in INSTALLER
-    assert "Copy-Item -LiteralPath $dest -Destination $original" in INSTALLER
-    assert "if(Test-Path -LiteralPath $original)" in INSTALLER
-    assert "Start-ScheduledTask -TaskName 'AISLite-Protected-Kiro'" in INSTALLER
+def test_setup_script_allows_battery_and_has_no_hardcoded_user_paths():
+    assert "-AllowStartIfOnBatteries" in SETUP
+    assert "-DontStopIfGoingOnBatteries" in SETUP
+    assert "Split-Path -Parent $PSScriptRoot" in SETUP
+    assert "AI_Switcher_Lite_FlClashOnly" not in SETUP
+    assert "C:\\Users\\" not in SETUP
+    assert "D:\\AI-Switcher" not in SETUP
 
 
 def test_manifest_parsers_allow_spaces_but_require_tab_delimiters():

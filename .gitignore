@@ -1,17 +1,17 @@
-# Machine-specific secrets, process identity manifests and local configuration
+# Machine-specific secrets, process identity manifests, and local configuration
 private/
 *.local.json
 *.secret
 *.pem
 *.key
 
-# Runtime state and diagnostics stay inside the project but are not versioned
+# Runtime state, logs, reports, and backups stay local and are never committed
 runtime/
 logs/
 reports/
 backups/
 
-# Build outputs and caches
+# Compiled binaries and caches
 bin/*.exe
 bin/*.dll
 bin/*.pdb
@@ -19,6 +19,8 @@ tests/*.exe
 *.obj
 *.ilk
 *.pyc
+*.bak
+*.tmp-*
 __pycache__/
 .pytest_cache/
 build/

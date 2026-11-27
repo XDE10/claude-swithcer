@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 # Short-lived, fail-closed native-task startup reconciler. Never unlock WFP or start apps.
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][ValidateSet('Claude','Kiro')][string]$Client)
+param([Parameter(Mandatory=$true)][ValidateSet('Claude')][string]$Client)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $root=Split-Path -Parent $PSScriptRoot
@@ -9,12 +9,9 @@ $dir=Join-Path $root 'reports\auto-update'
 $stamp=Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $log=Join-Path $dir "reconcile-$stamp.json"
 $summary=Join-Path $dir 'latest.txt'
-$report=[ordered]@{time=(Get-Date).ToUniversalTime().ToString('o');client=$Client;status='FAILED';claude='';kiro='';changed=$false;error=''}
-$hashes=@{'wfp_guard.exe'='881d4854271fb4ecb5d306d5060bdf1acd9fb7358e61965df412913f7fab84c4';'KiroWfp.exe'='10ce260fec316c54904dc8f4d38d7229bf6cb29a8c50976f0f874e27cd20a4aa'}
-$scopes=@(
-    @{name='Claude';exe=(Join-Path $root 'bin\wfp_guard.exe');manifest=(Join-Path $root 'private\claude-manifest.txt')},
-    @{name='Kiro';exe=(Join-Path $root 'bin\KiroWfp.exe');manifest=(Join-Path $root 'private\kiro-manifest.txt')}
-)
+$report=[ordered]@{time=(Get-Date).ToUniversalTime().ToString('o');client=$Client;status='FAILED';claude='';changed=$false;error=''}
+$helperHash='881d4854271fb4ecb5d306d5060bdf1acd9fb7358e61965df412913f7fab84c4'
+$scope=@{name='Claude';exe=(Join-Path $root 'bin\wfp_guard.exe');manifest=(Join-Path $root 'private\claude-manifest.txt')}
 $mutex=$null
 $held=$false
 $backup=''
@@ -25,7 +22,7 @@ function File([string]$Path) {
 function Hash([string]$Path) {return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()}
 function Wfp([hashtable]$Scope,[string[]]$OperationArgs) {
     File $Scope.exe
-    if ((Hash $Scope.exe) -ne $hashes[[IO.Path]::GetFileName($Scope.exe)]){throw "WFP helper hash invalid: $($Scope.name)"}
+    if ((Hash $Scope.exe) -ne $helperHash){throw "WFP helper hash invalid: $($Scope.name)"}
     $out = & $Scope.exe @OperationArgs 2>&1
     if ($LASTEXITCODE -ne 0){throw "WFP $($Scope.name) $($OperationArgs[0]) failed: $($out | Out-String)"}
     try {return [int](($out | Out-String | ConvertFrom-Json -ErrorAction Stop).filters)}
@@ -114,7 +111,7 @@ try {
         # Never rewrite WFP identities while the active native session has them unlocked.
         $report.status='ACTIVE_SESSION_UNCHANGED'
     } else {
-        if(@(Get-Process AISLiteWatchdog,Claude,KiroCrew -ErrorAction SilentlyContinue).Count -gt 0){throw 'Close existing client/watchdog processes before automatic repair'}
+        if(@(Get-Process AISLiteWatchdog,Claude -ErrorAction SilentlyContinue).Count -gt 0){throw 'Close existing client/watchdog processes before automatic repair'}
         $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
         if(!([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){
             throw 'Protected scheduled task must run elevated for WFP repairs'
@@ -135,66 +132,34 @@ try {
             $claudeExe=$prior
             $claudeRoot=Split-Path -Parent (Split-Path -Parent $prior)
         }
-        $kiroRoot=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\KiroCrew'
-        $kiroExe=Join-Path $kiroRoot 'KiroCrew.exe'
-        File $kiroExe
-        $backend=Join-Path $kiroRoot 'resources\backend-dist\kirocrew-backend'
-        File (Join-Path $backend 'python.exe')
-        $site=Join-Path $backend 'Lib\site-packages'
-        if(!(Test-Path -LiteralPath $site -PathType Container)){throw 'Kiro bundled site-packages missing'}
         $report.claude=$claudeExe
-        $report.kiro=$kiroExe
         $backup=Join-Path $root "backups\auto-update\$stamp"
-        New-Item -ItemType Directory -Path $backup -Force | Out-Null
-        $source=Join-Path $root 'app\kiro_ipc.py'
-        File $source
-        $expected='70d4e92149668048f8c059ed6819783cd13f1f48175f671fd9ee990077e03030'
-        if((Hash $source) -ne $expected){throw 'Pinned IPC source hash mismatch'}
-        $module=Join-Path $site 'kiro_ipc.py'
-        if(Test-Path -LiteralPath $module){
-            if((Hash $module) -ne $expected){throw 'Existing kiro_ipc.py differs from pinned source'}
-        } else {
-            Copy-Item -LiteralPath $source -Destination $module
-            if((Hash $module) -ne $expected){throw 'Kiro IPC copy verification failed'}
-            $report.changed=$true
+        $plan=Manifest $scope.manifest (Exes $claudeRoot)
+        if([string]$settings.claude_exe -ne $claudeExe -or $settings.PSObject.Properties['kiro_exe'] -or
+           [IO.File]::ReadAllText($scope.manifest) -ne $plan.text){
+            New-Item -ItemType Directory -Path $backup -Force | Out-Null
         }
-        $pth=Join-Path $site '_kiro_guard_ipc.pth'
-        if(Test-Path -LiteralPath $pth){
-            $old=[IO.File]::ReadAllText($pth)
-            if($old -notmatch 'kiro_ipc' -or ($old.Split([char]10).Count -gt 2)){throw 'Unexpected .pth; refusing to overwrite'}
-        }
-        if(Write-Changed $pth ('import kiro_ipc'+[Environment]::NewLine)){$report.changed=$true}
-        $plans=@(
-            (Manifest $scopes[0].manifest (Exes $claudeRoot)),
-            (Manifest $scopes[1].manifest (Exes $kiroRoot))
-        )
-        $changedManifests=$false
-        foreach($i in 0,1){
-            if(Write-Changed $scopes[$i].manifest $plans[$i].text){$changedManifests=$true;$report.changed=$true}
-        }
-        if([string]$settings.claude_exe -ne $claudeExe -or [string]$settings.kiro_exe -ne $kiroExe){
+        $changedManifest=Write-Changed $scope.manifest $plan.text
+        if($changedManifest){$report.changed=$true}
+        if([string]$settings.claude_exe -ne $claudeExe -or $settings.PSObject.Properties['kiro_exe']){
             $settings.claude_exe=$claudeExe
-            $settings.kiro_exe=$kiroExe
+            $settings.PSObject.Properties.Remove('kiro_exe')
             if(Write-Changed $config (($settings | ConvertTo-Json -Depth 10)+[Environment]::NewLine)){$report.changed=$true}
         }
-        # Never remove emergency locks here. Both helpers are hash-pinned and
-        # WFP is updated before the native launcher is permitted to run.
-        foreach($i in 0,1){
-            $scope=$scopes[$i]
-            $needed=2*$plans[$i].count
-            if($changedManifests -or (Wfp $scope @('status-lock')) -ne $needed){
-                [void](Wfp $scope @('lock',$scope.manifest,'17891'))
-            }
-            if((Wfp $scope @('status-lock')) -ne $needed){throw "WFP lock incomplete: $($scope.name)"}
-            if($changedManifests -or (Wfp $scope @('status')) -lt $needed){
-                [void](Wfp $scope @('install',$scope.manifest,'17891'))
-            }
-            if((Wfp $scope @('status')) -lt $needed){throw "WFP base incomplete: $($scope.name)"}
+        # Keep the persistent lock in place while refreshing the base filters.
+        $needed=2*$plan.count
+        if($changedManifest -or (Wfp $scope @('status-lock')) -ne $needed){
+            [void](Wfp $scope @('lock',$scope.manifest,'17891'))
         }
+        if((Wfp $scope @('status-lock')) -ne $needed){throw "WFP lock incomplete: $($scope.name)"}
+        if($changedManifest -or (Wfp $scope @('status')) -lt $needed){
+            [void](Wfp $scope @('install',$scope.manifest,'17891'))
+        }
+        if((Wfp $scope @('status')) -lt $needed){throw "WFP base incomplete: $($scope.name)"}
         $report.status='READY_LOCKED'
     }
     # Keep the startup mutex until the native process has actually been created.
-    # Otherwise simultaneous Claude/Kiro task invocations can race with WFP edits.
+    # Otherwise simultaneous task invocations can race with WFP edits.
     $launched=Start-Process -FilePath $nativeExe -ArgumentList $Client -WindowStyle Hidden -PassThru -ErrorAction Stop
     if($null -eq $launched -or $launched.Id -le 0){throw 'Native manager process creation failed'}
     $report.nativePid=$launched.Id

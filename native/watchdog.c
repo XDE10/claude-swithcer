@@ -29,7 +29,7 @@ static BOOL lockScope(WatchScope* scope) {
 }
 
 static void report(const WatchState* state, BOOL locked) {
-    const char good[] = "External watchdog reapplied both WFP locks and stopped the session.\r\n";
+    const char good[] = "External watchdog reapplied the WFP lock and stopped the session.\r\n";
     const char bad[] = "External watchdog stopped the session; WFP lock could not be confirmed.\r\n";
     HANDLE log = CreateFileW(state->log, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
                              NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -65,12 +65,11 @@ void watchdogEntry(void) {
         if (InterlockedCompareExchange(&state->phase, WATCH_RECOVERY, phase) != phase) continue;
         break;
     }
-    /* Fail closed in the required order: reapply both network locks first;
+    /* Fail closed in the required order: reapply the network lock first;
        only then terminate the manager, whose job handles own protected clients. */
-    const BOOL claudeLocked = lockScope(&state->scope[0]);
-    const BOOL kiroLocked = lockScope(&state->scope[1]);
+    const BOOL claudeLocked = lockScope(&state->scope);
     TerminateProcess(parent, 3);
     WaitForSingleObject(parent, 5000);
-    report(state, claudeLocked && kiroLocked);
-    ExitProcess(claudeLocked && kiroLocked ? 0 : 3);
+    report(state, claudeLocked);
+    ExitProcess(claudeLocked ? 0 : 3);
 }

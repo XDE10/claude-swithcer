@@ -19,5 +19,5 @@ typedef struct WatchState {
     DECLSPEC_ALIGN(8) volatile LONG64 progress;
     volatile LONG phase;
     wchar_t log[2048];
-    WatchScope scope[2];
+    WatchScope scope;
 } WatchState;

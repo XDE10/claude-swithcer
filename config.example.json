@@ -6,7 +6,6 @@
   "approved_node": "REPLACE_WITH_APPROVED_NODE",
   "controller_secret": "REPLACE_WITH_PRIVATE_SECRET",
   "claude_exe": "",
-  "kiro_exe": "",
   "require_tun": true,
   "flclash_config_file": "REPLACE_WITH_EFFECTIVE_FLCLASH_YAML_PATH"
 }

@@ -3,6 +3,7 @@
 #include "../native/guard.hpp"
 #include <fwpmu.h>
 #include <cstring>
+#include <memory>
 
 static GUID guid(const wchar_t* text) {
     GUID result{};
@@ -178,53 +179,44 @@ static void regression(const fs::path& self, const fs::path& target, const Setti
                        const wchar_t* localV4, std::ostream& report) {
     const auto ipv4 = guid(L"{C38D57D1-05A7-4C33-904F-7FBCEEE60E82}");
     const auto ipv6 = guid(L"{4A72393B-319F-44BC-84C3-BA54DCB3B6B4}");
-    const std::array<GUID, 2> providers{
-        guid(L"{B12DA178-E532-4E0C-94DF-1311818EE391}"),
-        guid(L"{3FD89B71-1DAC-4C52-B49C-D1C20535A691}")
-    };
+    const auto provider = guid(L"{B12DA178-E532-4E0C-94DF-1311818EE391}");
     Endpoint direct(localV4, false), bypass(L"127.0.0.1", false), ipv6Other(L"::1", false);
     Endpoint udp(L"127.0.0.1", true, 17891);
     Endpoint dnsUdp(L"127.0.0.1", true, 53), dnsTcp(L"127.0.0.1", false, 53);
-    const Identity probe(target);
+    const Identity probe(target), actual(config.claude);
+    const Engine engine;
+    const auto v4 = cloneFilters(engine, provider, ipv4, actual, probe);
+    const auto v6 = cloneFilters(engine, provider, ipv6, actual, probe);
+    report << "Claude cloned IPv4=" << v4 << " IPv6=" << v6 << std::endl;
+    require(v4 == 3u && v6 == 1u, "unexpected installed filter count");
     bool passed = true;
-    for (unsigned i = 0; i < providers.size(); ++i) {
-        const Identity actual(config.clients[i]);
-        const Engine engine;
-        const auto v4 = cloneFilters(engine, providers[i], ipv4, actual, probe);
-        const auto v6 = cloneFilters(engine, providers[i], ipv6, actual, probe);
-        report << (i == 0 ? "Claude " : "Kiro ") << "cloned IPv4=" << v4
-               << " IPv6=" << v6 << std::endl;
-        require(v4 == (i == 0 ? 3u : 5u) && v6 == (i == 0 ? 1u : 3u),
-                "unexpected installed filter count");
-        const auto check = [&](const char* name, const wchar_t* host, unsigned short port, bool allowed) {
-            const auto control = runProbe(self, host, port, false);
-            const auto protectedResult = runProbe(target, host, port, false);
-            const bool ok = control == 0 && protectedResult == (allowed ? 0u : WSAEACCES);
-            report << (i == 0 ? "Claude " : "Kiro ") << name << " control=" << control
-                   << " protected=" << protectedResult << (ok ? " OK" : " FAILED") << std::endl;
-            passed = passed && ok;
-        };
-        const auto checkUdp = [&](const char* name, const Endpoint& endpoint) {
-            const auto control = runProbe(self, L"127.0.0.1", endpoint.port, true);
-            const bool controlReceived = received(endpoint);
-            const auto protectedResult = runProbe(target, L"127.0.0.1", endpoint.port, true);
-            const bool protectedReceived = received(endpoint);
-            const bool ok = control == 0 && controlReceived && !protectedReceived;
-            report << (i == 0 ? "Claude " : "Kiro ") << name << " control-received=" << controlReceived
-                   << " protected-received=" << protectedReceived << " send-result=" << protectedResult
-                   << (ok ? " OK" : " FAILED") << std::endl;
-            passed = passed && ok;
-        };
-        check("approved-gate", L"127.0.0.1", 17891, true);
-        check("direct-local-ipv4", localV4, direct.port, false);
-        check("alternate-loopback", L"127.0.0.1", bypass.port, false);
-        check("flclash-bypass", L"127.0.0.1", 17892, false);
-        check("alternate-ipv6-loopback", L"::1", ipv6Other.port, false);
-        checkUdp("udp-on-approved-port", udp);
-        checkUdp("direct-dns-udp-socket", dnsUdp);
-        check("direct-dns-tcp-socket", L"127.0.0.1", dnsTcp.port, false);
-        if (i == 1) check("kiro-local-gateway", L"::1", 5476, true);
-    }
+    const auto check = [&](const char* name, const wchar_t* host, unsigned short port, bool allowed) {
+        const auto control = runProbe(self, host, port, false);
+        const auto protectedResult = runProbe(target, host, port, false);
+        const bool ok = control == 0 && protectedResult == (allowed ? 0u : WSAEACCES);
+        report << "Claude " << name << " control=" << control
+               << " protected=" << protectedResult << (ok ? " OK" : " FAILED") << std::endl;
+        passed = passed && ok;
+    };
+    const auto checkUdp = [&](const char* name, const Endpoint& endpoint) {
+        const auto control = runProbe(self, L"127.0.0.1", endpoint.port, true);
+        const bool controlReceived = received(endpoint);
+        const auto protectedResult = runProbe(target, L"127.0.0.1", endpoint.port, true);
+        const bool protectedReceived = received(endpoint);
+        const bool ok = control == 0 && controlReceived && !protectedReceived;
+        report << "Claude " << name << " control-received=" << controlReceived
+               << " protected-received=" << protectedReceived << " send-result=" << protectedResult
+               << (ok ? " OK" : " FAILED") << std::endl;
+        passed = passed && ok;
+    };
+    check("approved-gate", L"127.0.0.1", 17891, true);
+    check("direct-local-ipv4", localV4, direct.port, false);
+    check("alternate-loopback", L"127.0.0.1", bypass.port, false);
+    check("flclash-bypass", L"127.0.0.1", 17892, false);
+    check("alternate-ipv6-loopback", L"::1", ipv6Other.port, false);
+    checkUdp("udp-on-approved-port", udp);
+    checkUdp("direct-dns-udp-socket", dnsUdp);
+    check("direct-dns-tcp-socket", L"127.0.0.1", dnsTcp.port, false);
     require(passed, "one or more socket checks failed");
 }
 
