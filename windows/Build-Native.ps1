@@ -31,10 +31,10 @@ try {
         -o $watchdogOut -lkernel32 -lgcc
     if ($LASTEXITCODE -ne 0) { throw 'Native watchdog build failed.' }
 
-    & $gxx.Source -std=c++20 -Os -Wall -Wextra -static -municode -s `
+    & $gxx.Source -std=c++20 -Os -Wall -Wextra -static -municode -s -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00 `
         -ffunction-sections -fdata-sections '-Wl,--gc-sections' `
         (Join-Path $root 'native\session.cpp') `
-        -o $managerOut -lwinhttp -lws2_32 -liphlpapi -lbcrypt -ltaskschd -lole32 -loleaut32 -luuid -lpsapi -ladvapi32 -luserenv
+        -o $managerOut -lwinhttp -lws2_32 -liphlpapi -lbcrypt -ltaskschd -lole32 -loleaut32 -luuid -lpsapi -ladvapi32 -luserenv -luser32 -lshell32
     if ($LASTEXITCODE -ne 0) { throw 'Native session manager build failed.' }
 
     $artifacts = @($managerOut, $watchdogOut)
@@ -52,7 +52,7 @@ try {
     $wfpProbeSource = Join-Path $root 'tests\native_wfp_probe.cpp'
     if (Test-Path -LiteralPath $wfpProbeSource -PathType Leaf) {
         $wfpProbeOut = Join-Path $root 'tests\AISLiteWfpRegression.exe'
-        & $gxx.Source -std=c++20 -Os -Wall -Wextra -static -municode -s `
+        & $gxx.Source -std=c++20 -Os -Wall -Wextra -static -municode -s -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00 `
             $wfpProbeSource -o $wfpProbeOut -lfwpuclnt -lws2_32 -lole32 -luuid
         if ($LASTEXITCODE -ne 0) { throw 'WFP regression probe build failed.' }
         $artifacts += $wfpProbeOut

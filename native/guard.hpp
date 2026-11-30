@@ -2,7 +2,9 @@
 
 #include "policy.hpp"
 #include <bcrypt.h>
+#include <sddl.h>
 #include <taskschd.h>
+#include <userenv.h>
 #include <memory>
 
 struct Handle {
@@ -79,36 +81,6 @@ inline void verifyNoLegacyTasks() {
     inspectTasks(folder.get());
 }
 
-inline std::string sha256(const fs::path& path) {
-    std::ifstream input(path, std::ios::binary);
-    require(bool(input), "cannot read WFP helper");
-    BCRYPT_ALG_HANDLE algorithm = nullptr;
-    require(BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0,
-            "SHA256 unavailable");
-    BCRYPT_HASH_HANDLE state = nullptr;
-    auto status = BCryptCreateHash(algorithm, &state, nullptr, 0, nullptr, 0, 0);
-    unsigned char bytes[32768], hash[32];
-    size_t total = 0;
-    while (status == 0 && input) {
-        input.read(reinterpret_cast<char*>(bytes), sizeof(bytes));
-        const auto count = static_cast<ULONG>(input.gcount());
-        total += count;
-        if (total > 8 * 1024 * 1024) break;
-        status = BCryptHashData(state, bytes, count, 0);
-    }
-    if (status == 0) status = BCryptFinishHash(state, hash, sizeof(hash), 0);
-    if (state) BCryptDestroyHash(state);
-    BCryptCloseAlgorithmProvider(algorithm, 0);
-    require(status == 0 && input.eof() && total <= 8 * 1024 * 1024, "hash failed");
-    constexpr char hex[] = "0123456789abcdef";
-    std::string result;
-    for (auto value : hash) {
-        result += hex[value >> 4];
-        result += hex[value & 15];
-    }
-    return result;
-}
-
 inline std::wstring quote(const fs::path& path) { return L"\"" + path.wstring() + L"\""; }
 
 struct Scope {
@@ -124,19 +96,38 @@ struct Scope {
         manifestFile(CreateFileW(manifest.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr)) {
         require(helperFile.value != INVALID_HANDLE_VALUE && manifestFile.value != INVALID_HANDLE_VALUE,
                 "cannot pin WFP files");
-        require(sha256(helper) ==
+        require(sha256File(helper, 8 * 1024 * 1024) ==
             "881d4854271fb4ecb5d306d5060bdf1acd9fb7358e61965df412913f7fab84c4",
             "WFP helper hash mismatch");
+        struct DerivedSid {
+            PSID value = nullptr;
+            ~DerivedSid() { if (value) FreeSid(value); }
+        } expectedPackage;
+        require(SUCCEEDED(DeriveAppContainerSidFromAppContainerName(
+                    L"Claude_pzs8sxrjxfjjc", &expectedPackage.value)) && expectedPackage.value,
+                "cannot derive Claude package SID");
         std::istringstream input(readFile(manifest, 65536));
+        unsigned packageIdentities = 0;
         for (std::string line; std::getline(input, line);) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line.empty() || line.front() == '#') continue;
             require(line.size() > 2 && line[1] == '\t' && (line[0] == 'p' || line[0] == 's'),
                     "invalid WFP identity");
             ++identities;
-            if (line[0] == 'p') executables.push_back(utf8Path(line.substr(2)));
+            if (line[0] == 'p') {
+                executables.push_back(utf8Path(line.substr(2)));
+            } else {
+                PSID actual = nullptr;
+                const auto text = utf8Path(line.substr(2)).wstring();
+                require(ConvertStringSidToSidW(text.c_str(), &actual), "invalid WFP package SID");
+                const bool matches = EqualSid(expectedPackage.value, actual);
+                LocalFree(actual);
+                require(matches, "unexpected WFP package SID");
+                ++packageIdentities;
+            }
         }
         require(identities && identities <= 512, "invalid WFP manifest count");
+        require(packageIdentities == 1, "Claude package SID missing or duplicated");
     }
 
     unsigned call(const wchar_t* operation) const {

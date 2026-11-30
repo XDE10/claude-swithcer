@@ -7,6 +7,18 @@ if ((Split-Path -Leaf (Get-ProtectedRuntimeRoot)) -ne 'AI Switcher Lite') {
     throw 'Unexpected installed runtime root.'
 }
 
+$safeAncestor = [Security.AccessControl.DirectorySecurity]::new()
+$safeAncestor.SetSecurityDescriptorSddlForm('O:BAD:P(A;;FA;;;BA)(A;;0x4;;;AU)')
+Assert-ProtectedAncestorAcl $safeAncestor 'fixture'
+$unsafeAncestor = [Security.AccessControl.DirectorySecurity]::new()
+$unsafeAncestor.SetSecurityDescriptorSddlForm('O:BAD:P(A;;FA;;;BA)(A;;0x40;;;AU)')
+try {
+    Assert-ProtectedAncestorAcl $unsafeAncestor 'fixture'
+    throw 'A delete-child grant passed ancestor validation.'
+} catch {
+    if ($_.Exception.Message -notlike 'Protected runtime ancestor grants replacement rights:*') { throw }
+}
+
 $root = Join-Path ([IO.Path]::GetTempPath()) ('AISLite-runtime-test-' + [Guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $root) { throw 'Temporary test path already exists.' }
 try {

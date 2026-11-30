@@ -30,7 +30,9 @@ Use x64 Windows 10 or 11 with Microsoft Store Claude Desktop (package family `Cl
    .\windows\Setup-ClaudeGuard.ps1 -ApprovedNode 'AIS-Approved-IP'
    ```
 
-   Use the same node name as in the override. Setup installs the trusted build, local config and identity manifest under `Program Files\AI Switcher Lite` with administrator-only write access. It applies the WFP lock and baseline rules, registers `\AISLite-Protected-Claude`, and runs the native preflight audit. Confirm `NATIVE_PREFLIGHT_OK` before launching. To migrate a previous checkout-based installation, close Claude, wait for the manager and watchdog to exit, and run this full setup with your existing FlClash settings.
+   Use the same node name as in the override. Setup pins the running FlClash core by file hash. For interactive mode, pass the trusted executable path with `-FlClashCorePath`. For service mode, setup verifies the registered LocalSystem helper. Rerun full setup after a trusted core upgrade. Existing protected configuration supplies omitted settings.
+
+   Setup installs the trusted build, local config and identity manifest under `Program Files\AI Switcher Lite` with administrator-only write access. It applies the WFP lock and baseline rules, registers `\AISLite-Protected-Claude`, and runs the native preflight audit. Confirm `NATIVE_PREFLIGHT_OK` before launching. To migrate a previous checkout-based installation, close Claude, wait for the manager and watchdog to exit, and run this full setup with your existing FlClash settings.
 
 4. Double-click [Open-Claude.cmd](Open-Claude.cmd). It starts the protected scheduled task. The optional [silent launcher](windows/Launch-Protected-Claude.vbs) starts the same task.
 
@@ -87,7 +89,9 @@ AI Switcher Lite 是面向 Microsoft Store 版 Claude Desktop 的 Windows 失效
    .\windows\Setup-ClaudeGuard.ps1 -ApprovedNode 'AIS-Approved-IP'
    ```
 
-   节点名须与覆写脚本一致。初始化将可信构建、本地配置和身份清单安装到仅管理员可写的 `Program Files\AI Switcher Lite`，再应用 WFP 锁和基础规则、注册 `\AISLite-Protected-Claude`，并运行原生预检。确认输出 `NATIVE_PREFLIGHT_OK` 后再启动。从旧的工作区部署迁移时，先关闭 Claude 并等待管理器和看门狗退出，再用原 FlClash 设置执行完整初始化。
+   节点名须与覆写脚本一致。初始化会锁定 FlClash 核心的文件哈希。交互模式下通过 `-FlClashCorePath` 指定可信核心路径。服务模式下脚本核对已注册的 LocalSystem 助手。可信核心升级后重新执行完整初始化，未指定的参数沿用已有受保护配置。
+
+   初始化将可信构建、本地配置和身份清单安装到仅管理员可写的 `Program Files\AI Switcher Lite`，再应用 WFP 锁和基础规则、注册 `\AISLite-Protected-Claude`，并运行原生预检。确认输出 `NATIVE_PREFLIGHT_OK` 后再启动。从旧的工作区部署迁移时，先关闭 Claude 并等待管理器和看门狗退出，再用原 FlClash 设置执行完整初始化。
 
 4. 双击 [Open-Claude.cmd](Open-Claude.cmd) 触发受保护计划任务。可选的[静默启动器](windows/Launch-Protected-Claude.vbs)调用同一个任务。
 

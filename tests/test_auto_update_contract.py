@@ -21,7 +21,7 @@ def test_reconciler_does_not_bypass_protection():
     assert "Get-AppxPackage -Name Claude" in RECONCILER
     assert "PackageFamilyName -eq 'Claude_pzs8sxrjxfjjc'" in RECONCILER
     assert "Read-Rows" in RECONCILER
-    assert "Manifest $scope.manifest (Exes $claudeRoot)" in RECONCILER
+    assert "Manifest $scope.manifest (Exes $claudeRoot) $packageSid" in RECONCILER
     assert "Wfp $scope @('lock',$scope.manifest,'17891')" in RECONCILER
     assert "Wfp $scope @('install',$scope.manifest,'17891')" in RECONCILER
     assert "READY_LOCKED" in RECONCILER
@@ -48,6 +48,28 @@ def test_manifest_parsers_allow_spaces_but_require_tab_delimiters():
     assert "$line[1] -ne [char]9" in WFP_CONTROL
     assert "IsPathRooted($value)" in RECONCILER
     assert "IsPathRooted($value)" in WFP_CONTROL
+
+
+def test_package_sid_is_deterministic_and_reconciled():
+    api = "DeriveAppContainerSidFromAppContainerName"
+    assert api in SETUP and api in RECONCILER
+    assert "AppContainer\\Mappings" not in SETUP
+    assert "$rows.Add('s' + $tab + $sid)" in SETUP
+    assert "if ($sid)" not in SETUP
+    assert "Assert-ManifestPackageSid $manifestPath (Resolve-AppContainerSid 'Claude_pzs8sxrjxfjjc')" in SETUP
+    start = RECONCILER.index("function Manifest")
+    manifest = RECONCILER[start:RECONCILER.index("\ntry {", start)]
+    assert "StartsWith('p'+[char]9)" in manifest
+    assert "('s'+[char]9+$canonicalSid)" in manifest
+    resolve = RECONCILER.index("$packageSid=Resolve-AppContainerSid 'Claude_pzs8sxrjxfjjc'")
+    active = RECONCILER.index("$activeNative=@(Get-Process AISLiteNative")
+    validate = RECONCILER.index("Assert-ManifestPackageSid $scope.manifest $packageSid")
+    active_ready = RECONCILER.index("$report.status='ACTIVE_SESSION_UNCHANGED'")
+    launch = RECONCILER.index("Start-Process -FilePath $nativeExe")
+    assert resolve < active and validate < active_ready < launch
+    assert (SETUP.index("$sid = Resolve-AppContainerSid $claude.PackageFamilyName") <
+            SETUP.rindex("Invoke-RuntimeMaintenance {"))
+
 
 def test_elevated_task_targets_only_the_protected_install():
     assert "$root = Get-ProtectedRuntimeRoot" in SETUP
