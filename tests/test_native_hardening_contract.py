@@ -108,8 +108,8 @@ def test_manager_validates_filtered_token_before_unlock_and_child_before_resume(
     assert "WinBuiltinAdministratorsSid" in source and "TokenPrivileges" in source
     assert "packagedChild && type == TokenElevationTypeDefault" in source
     assert launch.index("launcher parent is not elevated") < launch.index("CreateProcessW(nullptr, command.data()")
-    assert "CreateProcessAsUserW(desktop, executable.c_str()" in source
-    assert "PROC_THREAD_ATTRIBUTE_HANDLE_LIST" in source
+    assert "CreateProcessWithTokenW(desktop, 0, executable.c_str()" in source
+    assert "GetNamedPipeClientProcessId" in source and "GetNamedPipeServerProcessId" in launch
     assert "GetPackageFamilyName(child" in source
     assert "Microsoft/WindowsApps/claude-desktop.exe" in source
     assert "CREATE_SUSPENDED, nullptr, directory" in launch

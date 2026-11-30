@@ -385,31 +385,32 @@ static fs::path processImage(HANDLE process) {
     return fs::path(std::wstring_view(image, length));
 }
 
-static HANDLE inheritedHandle(const wchar_t* text) {
-    wchar_t* end = nullptr;
-    const auto value = std::wcstoull(text, &end, 10);
-    require(value && end && !*end, "invalid launch handle");
-    return reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(value));
-}
+struct LaunchHandles {
+    HANDLE manager;
+    HANDLE job;
+};
 
-static void runClaudeLauncher(const fs::path& executable, const fs::path& path, HANDLE manager, HANDLE job) {
-    // The helper may act only on behalf of the live elevated copy of this
-    // executable. A medium-integrity caller cannot manufacture that parent.
-    Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
-    require(snapshot.value != INVALID_HANDLE_VALUE, "cannot inspect launcher parent");
-    PROCESSENTRY32W entry{};
-    entry.dwSize = sizeof(entry);
-    bool parentMatches = false;
-    for (BOOL found = Process32FirstW(snapshot.value, &entry); found; found = Process32NextW(snapshot.value, &entry)) {
-        if (entry.th32ProcessID == GetCurrentProcessId()) {
-            parentMatches = entry.th32ParentProcessID == GetProcessId(manager);
-            break;
-        }
-    }
-    require(parentMatches && WaitForSingleObject(manager, 0) == WAIT_TIMEOUT &&
-        samePath(processImage(manager), executable), "untrusted Claude launcher parent");
+struct LocalBuffer {
+    HLOCAL value = nullptr;
+    ~LocalBuffer() { if (value) LocalFree(value); }
+};
+
+static void runClaudeLauncher(const fs::path& executable, const fs::path& path, const wchar_t* pipeName) {
+    Handle pipe(CreateFileW(pipeName, GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+        SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr));
+    requireWin32(pipe.value != INVALID_HANDLE_VALUE, "cannot connect to protected launcher");
+    LaunchHandles handles{};
+    DWORD count = 0;
+    requireWin32(ReadFile(pipe.value, &handles, sizeof(handles), &count, nullptr) &&
+        count == sizeof(handles), "cannot read protected launch handles");
+    Handle manager(handles.manager), job(handles.job);
+    ULONG serverPid = 0;
+    requireWin32(GetNamedPipeServerProcessId(pipe.value, &serverPid), "cannot identify launcher server");
+    require(serverPid && serverPid == GetProcessId(manager.value) &&
+        WaitForSingleObject(manager.value, 0) == WAIT_TIMEOUT &&
+        samePath(processImage(manager.value), executable), "untrusted Claude launcher server");
     Handle parentToken, desktop;
-    requireWin32(OpenProcessToken(manager, TOKEN_QUERY, &parentToken.value), "open launch parent token failed");
+    requireWin32(OpenProcessToken(manager.value, TOKEN_QUERY, &parentToken.value), "open launch parent token failed");
     require(tokenValue<TOKEN_ELEVATION_TYPE>(parentToken.value, TokenElevationType) == TokenElevationTypeFull,
         "launcher parent is not elevated");
     requireWin32(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &desktop.value), "open launcher token failed");
@@ -431,8 +432,8 @@ static void runClaudeLauncher(const fs::path& executable, const fs::path& path, 
         requireWin32(OpenProcessToken(child.value, TOKEN_QUERY, &actual.value), "open Claude token failed");
         requireClaudeIdentity(child.value, path);
         requireDesktopToken(actual.value, desktop.value, true);
-        requireWin32(AssignProcessToJobObject(job, child.value), "cannot track protected application");
-        require(WaitForSingleObject(manager, 0) == WAIT_TIMEOUT, "launcher parent stopped");
+        requireWin32(AssignProcessToJobObject(job.value, child.value), "cannot track protected application");
+        require(WaitForSingleObject(manager.value, 0) == WAIT_TIMEOUT, "launcher parent stopped");
         requireWin32(ResumeThread(thread.value) != DWORD(-1), "cannot resume protected application");
     } catch (...) {
         TerminateProcess(child.value, 1);
@@ -442,59 +443,74 @@ static void runClaudeLauncher(const fs::path& executable, const fs::path& path, 
 
 static void startApp(const fs::path& executable, const fs::path& path, HANDLE job, HANDLE desktop) {
     if (running(path)) return;
-    const HANDLE self = GetCurrentProcess();
-    Handle parent, limitedJob, logRead, logWrite;
-    requireWin32(DuplicateHandle(self, self, self, &parent.value,
-        PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, TRUE, 0), "cannot pass launcher parent handle");
-    requireWin32(DuplicateHandle(self, job, self, &limitedJob.value,
-        JOB_OBJECT_ASSIGN_PROCESS, TRUE, 0), "cannot pass launcher job handle");
-    SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
-    requireWin32(CreatePipe(&logRead.value, &logWrite.value, &inheritable, 0), "cannot open launcher output");
-    requireWin32(SetHandleInformation(logRead.value, HANDLE_FLAG_INHERIT, 0), "cannot restrict launcher output");
+    GUID nonce{};
+    wchar_t suffix[40]{};
+    require(SUCCEEDED(CoCreateGuid(&nonce)) && StringFromGUID2(nonce, suffix, static_cast<int>(std::size(suffix))),
+        "cannot name launcher pipe");
+    const std::wstring pipeName = std::wstring(L"\\\\.\\pipe\\AISLiteLaunch-") + suffix;
 
-    HANDLE inherited[]{parent.value, limitedJob.value, logWrite.value};
-    SIZE_T bytes = 0;
-    InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
-    require(bytes > 0, "cannot size desktop launch attributes");
-    std::vector<unsigned char> storage(bytes);
-    const auto attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-    requireWin32(InitializeProcThreadAttributeList(attributes, 1, 0, &bytes), "cannot initialize desktop launch attributes");
-    struct DeleteAttributes {
-        LPPROC_THREAD_ATTRIBUTE_LIST value;
-        ~DeleteAttributes() { DeleteProcThreadAttributeList(value); }
-    } cleanup{attributes};
-    requireWin32(UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-        inherited, sizeof(inherited), nullptr, nullptr), "cannot restrict launcher handles");
+    const auto user = tokenData(desktop, TokenUser);
+    LocalBuffer sid, descriptor;
+    LPWSTR sidText = nullptr;
+    requireWin32(ConvertSidToStringSidW(reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid, &sidText),
+        "cannot authorize desktop launcher");
+    sid.value = sidText;
+    const auto sddl = std::wstring(L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;") + sidText + L")";
+    PSECURITY_DESCRIPTOR securityDescriptor = nullptr;
+    requireWin32(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1,
+        &securityDescriptor, nullptr), "cannot protect launcher pipe");
+    descriptor.value = securityDescriptor;
+    SECURITY_ATTRIBUTES security{sizeof(security), securityDescriptor, FALSE};
+    Handle pipe(CreateNamedPipeW(pipeName.c_str(), PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
+        1, 4096, 4096, 0, &security));
+    requireWin32(pipe.value != INVALID_HANDLE_VALUE, "cannot open launcher pipe");
 
     auto env = desktopEnvironment(desktop);
-    auto command = quote(executable) + L" --launch-claude " + quote(path) + L" " +
-        std::to_wstring(reinterpret_cast<ULONG_PTR>(parent.value)) + L" " +
-        std::to_wstring(reinterpret_cast<ULONG_PTR>(limitedJob.value));
-    STARTUPINFOEXW startup{};
-    startup.StartupInfo.cb = sizeof(startup);
-    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    startup.StartupInfo.hStdOutput = startup.StartupInfo.hStdError = logWrite.value;
+    auto command = quote(executable) + L" --launch-claude " + quote(path) + L" " + quote(fs::path(pipeName));
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
     wchar_t desktopName[] = L"winsta0\\default";
-    startup.StartupInfo.lpDesktop = desktopName;
-    startup.lpAttributeList = attributes;
+    startup.lpDesktop = desktopName;
+    wchar_t directory[MAX_PATH];
+    const auto directoryLength = GetSystemDirectoryW(directory, static_cast<UINT>(std::size(directory)));
+    require(directoryLength > 0 && directoryLength < std::size(directory), "cannot resolve launcher directory");
     PROCESS_INFORMATION process{};
-    requireWin32(CreateProcessAsUserW(desktop, executable.c_str(), command.data(), nullptr, nullptr, TRUE,
-        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
-        env.data(), nullptr, &startup.StartupInfo, &process), "cannot start desktop launcher");
+    requireWin32(CreateProcessWithTokenW(desktop, 0, executable.c_str(), command.data(),
+        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+        env.data(), directory, &startup, &process), "cannot start desktop launcher");
     Handle broker(process.hProcess), thread(process.hThread);
-    if (WaitForSingleObject(broker.value, 5500) != WAIT_OBJECT_0) {
-        TerminateProcess(broker.value, 1);
-        throw std::runtime_error("desktop launcher timed out");
-    }
-    DWORD code = 1;
-    requireWin32(GetExitCodeProcess(broker.value, &code), "cannot read desktop launcher exit code");
-    if (code != 0) {
-        char message[512]{};
-        DWORD count = 0;
-        if (PeekNamedPipe(logRead.value, nullptr, 0, nullptr, &count, nullptr) && count > 0) {
-            ReadFile(logRead.value, message, std::min(count, DWORD(sizeof(message) - 1)), &count, nullptr);
+    try {
+        requireWin32(ResumeThread(thread.value) != DWORD(-1), "cannot resume desktop launcher");
+        const auto deadline = GetTickCount64() + 5500;
+        for (;;) {
+            if (ConnectNamedPipe(pipe.value, nullptr) || GetLastError() == ERROR_PIPE_CONNECTED) break;
+            const auto error = GetLastError();
+            require(error == ERROR_PIPE_LISTENING && WaitForSingleObject(broker.value, 0) == WAIT_TIMEOUT &&
+                GetTickCount64() < deadline, "desktop launcher did not connect");
+            Sleep(10);
         }
-        throw std::runtime_error(std::string("desktop launcher failed: ") + message);
+        ULONG clientPid = 0;
+        requireWin32(GetNamedPipeClientProcessId(pipe.value, &clientPid), "cannot identify launcher client");
+        require(clientPid == process.dwProcessId, "untrusted launcher client");
+        const HANDLE self = GetCurrentProcess();
+        LaunchHandles handles{};
+        requireWin32(DuplicateHandle(self, self, broker.value, &handles.manager,
+            PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, 0), "cannot pass launcher parent handle");
+        requireWin32(DuplicateHandle(self, job, broker.value, &handles.job,
+            JOB_OBJECT_ASSIGN_PROCESS, FALSE, 0), "cannot pass launcher job handle");
+        DWORD count = 0;
+        requireWin32(WriteFile(pipe.value, &handles, sizeof(handles), &count, nullptr) &&
+            count == sizeof(handles), "cannot send protected launch handles");
+        const auto now = GetTickCount64();
+        require(now < deadline && WaitForSingleObject(broker.value, static_cast<DWORD>(deadline - now)) == WAIT_OBJECT_0,
+            "desktop launcher timed out");
+        DWORD code = 1;
+        requireWin32(GetExitCodeProcess(broker.value, &code), "cannot read desktop launcher exit code");
+        require(code == 0, "desktop launcher failed to activate the package");
+    } catch (...) {
+        TerminateProcess(broker.value, 1);
+        throw;
     }
 }
 
@@ -701,14 +717,14 @@ int wmain(int argc, wchar_t** argv) {
     if (argc < 2) return 2;
     const std::wstring_view mode(argv[1]);
     const bool launcher = mode == L"--launch-claude";
-    if (launcher ? argc != 5 : argc != 2) return 2;
+    if (launcher ? argc != 4 : argc != 2) return 2;
     if (!launcher && mode != L"Claude" && mode != L"--audit" && mode != L"--legacy-audit") return 2;
     wchar_t self[32768];
     if (!GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self)))) return 2;
     const fs::path executable(self);
     if (launcher) {
         try {
-            runClaudeLauncher(executable, fs::path(argv[2]), inheritedHandle(argv[3]), inheritedHandle(argv[4]));
+            runClaudeLauncher(executable, fs::path(argv[2]), argv[3]);
             return 0;
         } catch (const std::exception& error) {
             std::cerr << error.what();
