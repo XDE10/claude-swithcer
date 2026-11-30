@@ -3,6 +3,8 @@
 #include <tlhelp32.h>
 #include <psapi.h>
 #include <userenv.h>
+#include <appmodel.h>
+#include <shlobj.h>
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -269,15 +271,40 @@ static std::vector<unsigned char> tokenData(HANDLE token, TOKEN_INFORMATION_CLAS
     return data;
 }
 
-static void requireDesktopToken(HANDLE token, HANDLE expected) {
-    require(tokenValue<TOKEN_ELEVATION_TYPE>(token, TokenElevationType) == TokenElevationTypeLimited &&
-        !tokenValue<TOKEN_ELEVATION>(token, TokenElevation).TokenIsElevated,
-        "Claude requires a filtered UAC token");
+static void requireDesktopToken(HANDLE token, HANDLE expected, bool packagedChild = false) {
+    const auto type = tokenValue<TOKEN_ELEVATION_TYPE>(token, TokenElevationType);
+    const auto elevated = tokenValue<TOKEN_ELEVATION>(token, TokenElevation).TokenIsElevated;
+    // Windows may attach a package token without a linked elevation token.
+    // The shell must still be the filtered member of the current UAC pair.
+    if (elevated || (type != TokenElevationTypeLimited && !(packagedChild && type == TokenElevationTypeDefault))) {
+        throw std::runtime_error("Claude token rejected (type=" + std::to_string(type) +
+            ", elevated=" + std::to_string(elevated) + ")");
+    }
     const auto label = tokenData(token, TokenIntegrityLevel);
     const auto sid = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(label.data())->Label.Sid;
     const auto rid = *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) - 1);
     require(rid >= SECURITY_MANDATORY_MEDIUM_RID && rid < SECURITY_MANDATORY_HIGH_RID,
         "Claude requires medium integrity");
+    const auto groups = tokenData(token, TokenGroups);
+    const auto memberships = reinterpret_cast<const TOKEN_GROUPS*>(groups.data());
+    for (DWORD i = 0; i < memberships->GroupCount; ++i) {
+        const auto& group = memberships->Groups[i];
+        require(!(group.Attributes & SE_GROUP_ENABLED) || !IsWellKnownSid(group.Sid, WinBuiltinAdministratorsSid),
+            "Claude token has enabled administrator membership");
+    }
+    const auto privileges = tokenData(token, TokenPrivileges);
+    const auto assigned = reinterpret_cast<const TOKEN_PRIVILEGES*>(privileges.data());
+    for (const auto name : {L"SeAssignPrimaryTokenPrivilege", L"SeBackupPrivilege", L"SeDebugPrivilege",
+                            L"SeImpersonatePrivilege", L"SeLoadDriverPrivilege", L"SeRestorePrivilege",
+                            L"SeTakeOwnershipPrivilege", L"SeTcbPrivilege"}) {
+        LUID dangerous{};
+        requireWin32(LookupPrivilegeValueW(nullptr, name, &dangerous), "cannot resolve administrative privilege");
+        for (DWORD i = 0; i < assigned->PrivilegeCount; ++i) {
+            const auto& id = assigned->Privileges[i].Luid;
+            require(id.HighPart != dangerous.HighPart || id.LowPart != dangerous.LowPart,
+                "Claude token retains an administrative privilege");
+        }
+    }
     const auto actualUser = tokenData(token, TokenUser);
     const auto expectedUser = tokenData(expected, TokenUser);
     require(EqualSid(reinterpret_cast<const TOKEN_USER*>(actualUser.data())->User.Sid,
@@ -286,15 +313,24 @@ static void requireDesktopToken(HANDLE token, HANDLE expected) {
         "Claude desktop token belongs to another account or session");
 }
 
-static void loadDesktopToken(Handle& desktop) {
+static void loadDesktopToken(Handle& shell, Handle& desktop) {
     Handle elevated;
     requireWin32(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &elevated.value), "open manager token failed");
     require(tokenValue<TOKEN_ELEVATION_TYPE>(elevated.value, TokenElevationType) == TokenElevationTypeFull,
         "protected task requires an elevated interactive account with UAC enabled");
-    Handle linked(tokenValue<TOKEN_LINKED_TOKEN>(elevated.value, TokenLinkedToken).LinkedToken);
-    constexpr DWORD access = TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_QUERY;
-    requireWin32(DuplicateTokenEx(linked.value, access, nullptr, SecurityImpersonation, TokenPrimary,
-        &desktop.value), "duplicate desktop token failed");
+    // Query the desktop process token without relying on the linked-token handle.
+    const auto window = GetShellWindow();
+    DWORD shellPid = 0;
+    require(window && GetWindowThreadProcessId(window, &shellPid) && shellPid, "interactive shell unavailable");
+    shell.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shellPid);
+    requireWin32(shell.value != nullptr, "open interactive shell failed");
+    Handle token;
+    requireWin32(OpenProcessToken(shell.value, TOKEN_QUERY | TOKEN_DUPLICATE, &token.value),
+        "open interactive shell token failed");
+    requireDesktopToken(token.value, elevated.value);
+    constexpr DWORD access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY;
+    requireWin32(DuplicateTokenEx(token.value, access, nullptr, SecurityImpersonation, TokenPrimary,
+        &desktop.value), "duplicate desktop primary token failed");
     requireDesktopToken(desktop.value, elevated.value);
 }
 
@@ -318,27 +354,147 @@ static std::vector<wchar_t> desktopEnvironment(HANDLE token) {
     return block;
 }
 
-static void startApp(const fs::path& path, HANDLE job, HANDLE desktop) {
-    if (running(path)) return;
-    auto environment = desktopEnvironment(desktop);
-    auto command = quote(path) + L" --proxy-server=http://127.0.0.1:17891";
-    const auto directory = path.parent_path();
+static fs::path claudeExecutionAlias() {
+    wchar_t* raw = nullptr;
+    const HRESULT result = SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DONT_VERIFY, nullptr, &raw);
+    std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> folder(raw, CoTaskMemFree);
+    require(SUCCEEDED(result) && folder, "cannot resolve local app data for Claude");
+    const auto alias = fs::path(folder.get()) / L"Microsoft/WindowsApps/claude-desktop.exe";
+    const auto attributes = GetFileAttributesW(alias.c_str());
+    require(attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+        !(attributes & FILE_ATTRIBUTE_DIRECTORY), "Claude MSIX execution alias is unavailable");
+    return alias;
+}
+
+static void requireClaudeIdentity(HANDLE child, const fs::path& expectedImage) {
+    wchar_t image[32768];
+    DWORD imageLength = static_cast<DWORD>(std::size(image));
+    requireWin32(QueryFullProcessImageNameW(child, 0, image, &imageLength), "read Claude image failed");
+    require(samePath(fs::path(std::wstring_view(image, imageLength)), expectedImage),
+        "Claude alias resolved to an image outside the protected manifest");
+    wchar_t family[128];
+    UINT32 familyLength = static_cast<UINT32>(std::size(family));
+    require(GetPackageFamilyName(child, &familyLength, family) == ERROR_SUCCESS &&
+        std::wstring_view(family) == L"Claude_pzs8sxrjxfjjc", "Claude alias resolved to another package");
+}
+
+static fs::path processImage(HANDLE process) {
+    wchar_t image[32768];
+    DWORD length = static_cast<DWORD>(std::size(image));
+    requireWin32(QueryFullProcessImageNameW(process, 0, image, &length), "read launch process image failed");
+    return fs::path(std::wstring_view(image, length));
+}
+
+static HANDLE inheritedHandle(const wchar_t* text) {
+    wchar_t* end = nullptr;
+    const auto value = std::wcstoull(text, &end, 10);
+    require(value && end && !*end, "invalid launch handle");
+    return reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(value));
+}
+
+static void runClaudeLauncher(const fs::path& executable, const fs::path& path, HANDLE manager, HANDLE job) {
+    // The helper may act only on behalf of the live elevated copy of this
+    // executable. A medium-integrity caller cannot manufacture that parent.
+    Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+    require(snapshot.value != INVALID_HANDLE_VALUE, "cannot inspect launcher parent");
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    bool parentMatches = false;
+    for (BOOL found = Process32FirstW(snapshot.value, &entry); found; found = Process32NextW(snapshot.value, &entry)) {
+        if (entry.th32ProcessID == GetCurrentProcessId()) {
+            parentMatches = entry.th32ParentProcessID == GetProcessId(manager);
+            break;
+        }
+    }
+    require(parentMatches && WaitForSingleObject(manager, 0) == WAIT_TIMEOUT &&
+        samePath(processImage(manager), executable), "untrusted Claude launcher parent");
+    Handle parentToken, desktop;
+    requireWin32(OpenProcessToken(manager, TOKEN_QUERY, &parentToken.value), "open launch parent token failed");
+    require(tokenValue<TOKEN_ELEVATION_TYPE>(parentToken.value, TokenElevationType) == TokenElevationTypeFull,
+        "launcher parent is not elevated");
+    requireWin32(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &desktop.value), "open launcher token failed");
+    requireDesktopToken(desktop.value, parentToken.value);
+
+    const auto alias = claudeExecutionAlias();
+    auto command = quote(alias) + L" --proxy-server=http://127.0.0.1:17891";
+    wchar_t directory[MAX_PATH];
+    const auto directoryLength = GetSystemDirectoryW(directory, static_cast<UINT>(std::size(directory)));
+    require(directoryLength > 0 && directoryLength < std::size(directory), "cannot resolve the system directory");
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    requireWin32(CreateProcessWithTokenW(desktop, 0, path.c_str(), command.data(),
-        CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, environment.data(), directory.c_str(), &startup, &process),
-        "protected app launch failed");
+    requireWin32(CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE,
+        CREATE_SUSPENDED, nullptr, directory, &startup, &process), "MSIX activation failed");
     Handle child(process.hProcess), thread(process.hThread);
     try {
         Handle actual;
         requireWin32(OpenProcessToken(child.value, TOKEN_QUERY, &actual.value), "open Claude token failed");
-        requireDesktopToken(actual.value, desktop);
+        requireClaudeIdentity(child.value, path);
+        requireDesktopToken(actual.value, desktop.value, true);
         requireWin32(AssignProcessToJobObject(job, child.value), "cannot track protected application");
+        require(WaitForSingleObject(manager, 0) == WAIT_TIMEOUT, "launcher parent stopped");
         requireWin32(ResumeThread(thread.value) != DWORD(-1), "cannot resume protected application");
     } catch (...) {
         TerminateProcess(child.value, 1);
         throw;
+    }
+}
+
+static void startApp(const fs::path& executable, const fs::path& path, HANDLE job, HANDLE desktop) {
+    if (running(path)) return;
+    const HANDLE self = GetCurrentProcess();
+    Handle parent, limitedJob, logRead, logWrite;
+    requireWin32(DuplicateHandle(self, self, self, &parent.value,
+        PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, TRUE, 0), "cannot pass launcher parent handle");
+    requireWin32(DuplicateHandle(self, job, self, &limitedJob.value,
+        JOB_OBJECT_ASSIGN_PROCESS, TRUE, 0), "cannot pass launcher job handle");
+    SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
+    requireWin32(CreatePipe(&logRead.value, &logWrite.value, &inheritable, 0), "cannot open launcher output");
+    requireWin32(SetHandleInformation(logRead.value, HANDLE_FLAG_INHERIT, 0), "cannot restrict launcher output");
+
+    HANDLE inherited[]{parent.value, limitedJob.value, logWrite.value};
+    SIZE_T bytes = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+    require(bytes > 0, "cannot size desktop launch attributes");
+    std::vector<unsigned char> storage(bytes);
+    const auto attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+    requireWin32(InitializeProcThreadAttributeList(attributes, 1, 0, &bytes), "cannot initialize desktop launch attributes");
+    struct DeleteAttributes {
+        LPPROC_THREAD_ATTRIBUTE_LIST value;
+        ~DeleteAttributes() { DeleteProcThreadAttributeList(value); }
+    } cleanup{attributes};
+    requireWin32(UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+        inherited, sizeof(inherited), nullptr, nullptr), "cannot restrict launcher handles");
+
+    auto env = desktopEnvironment(desktop);
+    auto command = quote(executable) + L" --launch-claude " + quote(path) + L" " +
+        std::to_wstring(reinterpret_cast<ULONG_PTR>(parent.value)) + L" " +
+        std::to_wstring(reinterpret_cast<ULONG_PTR>(limitedJob.value));
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdOutput = startup.StartupInfo.hStdError = logWrite.value;
+    wchar_t desktopName[] = L"winsta0\\default";
+    startup.StartupInfo.lpDesktop = desktopName;
+    startup.lpAttributeList = attributes;
+    PROCESS_INFORMATION process{};
+    requireWin32(CreateProcessAsUserW(desktop, executable.c_str(), command.data(), nullptr, nullptr, TRUE,
+        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+        env.data(), nullptr, &startup.StartupInfo, &process), "cannot start desktop launcher");
+    Handle broker(process.hProcess), thread(process.hThread);
+    if (WaitForSingleObject(broker.value, 5500) != WAIT_OBJECT_0) {
+        TerminateProcess(broker.value, 1);
+        throw std::runtime_error("desktop launcher timed out");
+    }
+    DWORD code = 1;
+    requireWin32(GetExitCodeProcess(broker.value, &code), "cannot read desktop launcher exit code");
+    if (code != 0) {
+        char message[512]{};
+        DWORD count = 0;
+        if (PeekNamedPipe(logRead.value, nullptr, 0, nullptr, &count, nullptr) && count > 0) {
+            ReadFile(logRead.value, message, std::min(count, DWORD(sizeof(message) - 1)), &count, nullptr);
+        }
+        throw std::runtime_error(std::string("desktop launcher failed: ") + message);
     }
 }
 
@@ -467,8 +623,9 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
     require(scope.call(L"status-lock") == 2 * scope.identities, "persistent lock missing");
     require(!running(settings.claude), "close existing protected app before starting");
 
-    Handle desktop;
-    loadDesktopToken(desktop);
+    Handle shell, desktop;
+    loadDesktopToken(shell, desktop);
+    (void)claudeExecutionAlias();
 
     Watchdog watchdog(root, scope);
     Gate gate(settings, log);
@@ -494,7 +651,7 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
         require(scope.call(L"status-lock") == 0 &&
             scope.call(L"status") >= 2 * scope.identities, "WFP unlock verification failed");
         require(gate.safe() && watchdog.alive(), "gateway or watchdog not verified before app launch");
-        startApp(settings.claude, job.value, desktop.value);
+        startApp(executable, settings.claude, job.value, desktop.value);
         log.write("Claude started");
         auto lastSeen = now();
         auto nextInventory = now();
@@ -503,7 +660,7 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
             if (!gate.fresh()) { gate.stop("verification lease expired"); break; }
             gate.acceptClients();
             if (gate.safe() && WaitForSingleObject(request.value, 0) == WAIT_OBJECT_0) {
-                startApp(settings.claude, job.value, desktop.value);
+                startApp(executable, settings.claude, job.value, desktop.value);
                 lastSeen = now();
                 log.write("Claude requested");
             }
@@ -541,12 +698,23 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 2) return 2;
+    if (argc < 2) return 2;
     const std::wstring_view mode(argv[1]);
-    if (mode != L"Claude" && mode != L"--audit" && mode != L"--legacy-audit") return 2;
+    const bool launcher = mode == L"--launch-claude";
+    if (launcher ? argc != 5 : argc != 2) return 2;
+    if (!launcher && mode != L"Claude" && mode != L"--audit" && mode != L"--legacy-audit") return 2;
     wchar_t self[32768];
     if (!GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self)))) return 2;
     const fs::path executable(self);
+    if (launcher) {
+        try {
+            runClaudeLauncher(executable, fs::path(argv[2]), inheritedHandle(argv[3]), inheritedHandle(argv[4]));
+            return 0;
+        } catch (const std::exception& error) {
+            std::cerr << error.what();
+            return 1;
+        }
+    }
     const auto root = executable.parent_path().parent_path();
     Log log(root / "logs/native-lite.log");
     if (mode == L"--legacy-audit") {
@@ -560,8 +728,9 @@ int wmain(int argc, wchar_t** argv) {
         const Settings settings(root);
         if (mode == L"--audit") {
             verifyNoLegacyTasks();
-            Handle desktop;
-            loadDesktopToken(desktop);
+            Handle shell, desktop;
+            loadDesktopToken(shell, desktop);
+            (void)claudeExecutionAlias();
             verifyController(settings);
             verifyEgress(settings);
             PROCESS_MEMORY_COUNTERS info{};
