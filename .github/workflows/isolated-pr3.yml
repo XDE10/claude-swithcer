@@ -1,0 +1,109 @@
+name: PR 3 isolated Windows acceptance
+on:
+  push:
+    branches:
+      - codex/pr3-isolated-acceptance
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check nested virtualization
+        run: |
+          test -c /dev/kvm
+          test -c /dev/net/tun || sudo modprobe tun
+          test -c /dev/net/tun
+          free -h
+          df -h .
+      - name: Build PR native code and prepare guest inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p lab/oem/pr/bin lab/oem/pr/windows lab/disk
+          cp acceptance/{install.bat,bootstrap.ps1,guest.ps1} lab/oem/
+          cp Open-Claude.cmd lab/oem/pr/
+          cp windows/*.ps1 windows/*.vbs lab/oem/pr/windows/
+          timeout 240 sudo apt-get update -qq
+          timeout 300 sudo apt-get install -y -qq gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix
+          gcc=x86_64-w64-mingw32-gcc-posix
+          gxx=x86_64-w64-mingw32-g++-posix
+          "$gxx" -std=c++20 -Os -Wall -Wextra -static -municode -s native/wfp_guard.cpp -o lab/oem/pr/bin/wfp_guard.exe -lfwpuclnt -lole32 -luuid
+          pin=$(sha256sum lab/oem/pr/bin/wfp_guard.exe | cut -d ' ' -f1)
+          old=881d4854271fb4ecb5d306d5060bdf1acd9fb7358e61965df412913f7fab84c4
+          sed -i "s/$old/$pin/g" native/guard.hpp lab/oem/pr/windows/Auto-Reconcile.ps1 lab/oem/pr/windows/Wfp-Control.ps1
+          grep -F "$pin" native/guard.hpp lab/oem/pr/windows/Auto-Reconcile.ps1 lab/oem/pr/windows/Wfp-Control.ps1
+          "$gcc" -Os -Wall -Wextra -nostdlib -fno-stack-protector -s '-Wl,-e,watchdogEntry' '-Wl,--subsystem,windows' native/watchdog.c -o lab/oem/pr/bin/AISLiteWatchdog.exe -lkernel32 -lgcc
+          "$gxx" -std=c++20 -Os -Wall -Wextra -static -municode -s -ffunction-sections -fdata-sections '-Wl,--gc-sections' native/session.cpp -o lab/oem/pr/bin/AISLiteNative.exe -lwinhttp -lws2_32 -liphlpapi -lbcrypt -ltaskschd -lole32 -loleaut32 -luuid -lpsapi -ladvapi32 -luserenv
+      - name: Fetch and verify official guest media and dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --connect-timeout 12 --max-time 600 --retry 1 -fsSL -o lab/windows.iso 'https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/26100.1742.240906-0331.ge_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso' &
+          iso=$!
+          curl --connect-timeout 12 --max-time 180 --retry 1 -fsSL -o lab/oem/Claude.msix 'https://claude.ai/api/desktop/win32/x64/msix/latest/redirect' &
+          msix=$!
+          curl --connect-timeout 12 --max-time 120 --retry 1 -fsSL -o lab/mihomo.zip 'https://github.com/MetaCubeX/mihomo/releases/download/v1.19.32/mihomo-windows-amd64-compatible-v1.19.32.zip' &
+          core=$!
+          timeout 120 docker pull ghcr.io/dockur/windows@sha256:59f8bed19cfd49cf1701debe34f9df6311e61a4e2ae68aa9f41206e2184e31cc &
+          image=$!
+          status=0
+          for pid in "$iso" "$msix" "$core" "$image"; do wait "$pid" || status=1; done
+          test "$status" -eq 0
+          test "$(stat -c %s lab/windows.iso)" -gt 4000000000
+          unzip -tq lab/oem/Claude.msix
+          unzip -q lab/mihomo.zip -d lab/core
+          binary=$(find lab/core -maxdepth 2 -type f -iname '*.exe' -print -quit)
+          test -n "$binary"
+          cp "$binary" lab/oem/mihomo.exe
+      - name: Run the real protected task in the Windows guest
+        shell: bash
+        run: |
+          set -euo pipefail
+          touch lab/results.txt
+          test "$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')" = 172.17.0.1
+          python3 -u acceptance/host.py 172.17.0.1 "$PWD/lab/results.txt" >lab/relay.log 2>&1 &
+          relay=$!
+          trap 'kill "$relay" 2>/dev/null || true' EXIT
+          timeout 40 docker run -d --name aislite-pr3-guest --device=/dev/kvm --device=/dev/net/tun --cap-add NET_ADMIN \
+            -e VERSION=11l -e HOST=AISLITE-LAB -e USERNAME=AISLiteLab -e RAM_SIZE=5G -e CPU_CORES=3 -e DISK_SIZE=48G \
+            -e SAMBA=N -e DISPLAY=disabled -e WEB=N -e AUTOLOGIN=Y \
+            -v "$PWD/lab/windows.iso:/custom.iso:ro" -v "$PWD/lab/disk:/storage" -v "$PWD/lab/oem:/oem:ro" \
+            ghcr.io/dockur/windows@sha256:59f8bed19cfd49cf1701debe34f9df6311e61a4e2ae68aa9f41206e2184e31cc
+          tail -n +1 -F lab/results.txt &
+          monitor=$!
+          trap 'kill "$relay" "$monitor" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 140); do
+            if grep -q '^RESULT PASS$' lab/results.txt; then
+              for check in 'elevated task installed' 'Claude started with IL=' 'watchdog restored'; do
+                grep -F "PASS $check" lab/results.txt
+              done
+              exit 0
+            fi
+            if grep -q '^FAIL ' lab/results.txt; then exit 1; fi
+            test "$(docker inspect --format '{{.State.Running}}' aislite-pr3-guest)" = true
+            sleep 10
+          done
+          echo 'Guest did not produce all three results before the deadline.' >&2
+          exit 1
+      - name: Collect evidence and stop only the disposable guest
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p lab
+          timeout 15 docker logs --tail 180 aislite-pr3-guest >lab/guest-boot.log 2>&1 || true
+          timeout 25 docker stop -t 15 aislite-pr3-guest >/dev/null 2>&1 || true
+          timeout 10 docker rm aislite-pr3-guest >/dev/null 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-windows-acceptance
+          path: |
+            lab/results.txt
+            lab/relay.log
+            lab/guest-boot.log
+          retention-days: 7
