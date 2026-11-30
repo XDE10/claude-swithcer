@@ -251,8 +251,106 @@ static void requireWin32(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(std::string(message) + " (" + std::to_string(GetLastError()) + ")");
 }
 
-static void startApp(const fs::path& path, HANDLE job) {
+static std::vector<unsigned char> tokenInformation(HANDLE token, TOKEN_INFORMATION_CLASS type) {
+    DWORD size = 0;
+    require(!GetTokenInformation(token, type, nullptr, 0, &size) &&
+            GetLastError() == ERROR_INSUFFICIENT_BUFFER && size > 0, "token information size failed");
+    std::vector<unsigned char> data(size);
+    requireWin32(GetTokenInformation(token, type, data.data(), size, &size),
+                 "token information unavailable");
+    return data;
+}
+
+static void verifyUnelevatedToken(HANDLE token) {
+    DWORD size = 0;
+    TOKEN_ELEVATION elevation{};
+    requireWin32(GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size),
+                 "token elevation unavailable");
+    require(!elevation.TokenIsElevated, "protected app token remains elevated");
+
+    TOKEN_ELEVATION_TYPE elevationType{};
+    requireWin32(GetTokenInformation(token, TokenElevationType, &elevationType,
+                                     sizeof(elevationType), &size),
+                 "token elevation type unavailable");
+    require(elevationType == TokenElevationTypeLimited,
+            "protected app token is not the limited interactive token");
+
+    const auto labelData = tokenInformation(token, TokenIntegrityLevel);
+    const auto label = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(labelData.data());
+    require(IsValidSid(label->Label.Sid), "protected app integrity SID invalid");
+    const auto subAuthorities = GetSidSubAuthorityCount(label->Label.Sid);
+    require(subAuthorities && *subAuthorities > 0, "protected app integrity SID empty");
+    const DWORD integrity = *GetSidSubAuthority(label->Label.Sid, *subAuthorities - 1);
+    require(integrity < SECURITY_MANDATORY_HIGH_RID, "protected app integrity remains high");
+
+    std::array<unsigned char, SECURITY_MAX_SID_SIZE> administrators{};
+    DWORD administratorsSize = static_cast<DWORD>(administrators.size());
+    requireWin32(CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, administrators.data(),
+                                    &administratorsSize),
+                 "administrator SID unavailable");
+    const auto groupData = tokenInformation(token, TokenGroups);
+    const auto groups = reinterpret_cast<const TOKEN_GROUPS*>(groupData.data());
+    const bool administrator = std::any_of(groups->Groups, groups->Groups + groups->GroupCount,
+        [&](const auto& group) {
+            return EqualSid(group.Sid, administrators.data()) &&
+                   !(group.Attributes & SE_GROUP_USE_FOR_DENY_ONLY);
+        });
+    require(!administrator, "protected app token retains administrator membership");
+
+    const auto privilegeData = tokenInformation(token, TokenPrivileges);
+    const auto privileges = reinterpret_cast<const TOKEN_PRIVILEGES*>(privilegeData.data());
+    constexpr std::array administrativePrivileges{
+        L"SeAssignPrimaryTokenPrivilege", L"SeBackupPrivilege", L"SeCreatePagefilePrivilege",
+        L"SeCreatePermanentPrivilege", L"SeCreateTokenPrivilege", L"SeDebugPrivilege",
+        L"SeEnableDelegationPrivilege", L"SeImpersonatePrivilege", L"SeIncreaseBasePriorityPrivilege",
+        L"SeIncreaseQuotaPrivilege", L"SeLoadDriverPrivilege", L"SeLockMemoryPrivilege",
+        L"SeManageVolumePrivilege", L"SeProfileSingleProcessPrivilege", L"SeRelabelPrivilege",
+        L"SeRemoteShutdownPrivilege", L"SeRestorePrivilege", L"SeSecurityPrivilege",
+        L"SeSyncAgentPrivilege", L"SeSystemEnvironmentPrivilege", L"SeSystemProfilePrivilege",
+        L"SeSystemtimePrivilege", L"SeTakeOwnershipPrivilege", L"SeTcbPrivilege",
+        L"SeTrustedCredManAccessPrivilege"
+    };
+    for (const auto name : administrativePrivileges) {
+        LUID identifier{};
+        requireWin32(LookupPrivilegeValueW(nullptr, name, &identifier),
+                     "administrative privilege lookup failed");
+        const bool present = std::any_of(privileges->Privileges,
+            privileges->Privileges + privileges->PrivilegeCount, [&](const auto& privilege) {
+                return privilege.Luid.LowPart == identifier.LowPart &&
+                       privilege.Luid.HighPart == identifier.HighPart;
+            });
+        require(!present, "protected app token retains an administrative privilege");
+    }
+}
+
+static Handle unelevatedInteractiveToken() {
+    Handle current;
+    requireWin32(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &current.value),
+                 "manager token unavailable");
+    TOKEN_ELEVATION_TYPE elevationType{};
+    DWORD size = 0;
+    requireWin32(GetTokenInformation(current.value, TokenElevationType, &elevationType,
+                                     sizeof(elevationType), &size),
+                 "manager elevation type unavailable");
+    require(elevationType == TokenElevationTypeFull,
+            "protected manager requires an elevated split token");
+    TOKEN_LINKED_TOKEN linked{};
+    requireWin32(GetTokenInformation(current.value, TokenLinkedToken, &linked, sizeof(linked), &size),
+                 "unelevated interactive token unavailable");
+    Handle linkedToken(linked.LinkedToken), token;
+    requireWin32(DuplicateTokenEx(linkedToken.value,
+            TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY, nullptr,
+            SecurityImpersonation, TokenPrimary, &token.value),
+        "unelevated primary token unavailable");
+    verifyUnelevatedToken(token.value);
+    const auto result = token.value;
+    token.value = nullptr;
+    return Handle(result);
+}
+
+static void startApp(const fs::path& path, HANDLE job, HANDLE token) {
     if (running(path)) return;
+    verifyUnelevatedToken(token);
     for (const auto key : {L"HTTP_PROXY", L"HTTPS_PROXY", L"ALL_PROXY"})
         requireWin32(SetEnvironmentVariableW(key, L"http://127.0.0.1:17891"), "proxy environment failed");
     requireWin32(SetEnvironmentVariableW(L"NO_PROXY", L"localhost,127.0.0.1,::1"),
@@ -262,14 +360,25 @@ static void startApp(const fs::path& path, HANDLE job) {
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    requireWin32(CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE,
-        CREATE_SUSPENDED, nullptr, directory.c_str(), &startup, &process), "protected app launch failed");
+    struct Environment {
+        LPWCH value;
+        ~Environment() { if (value) FreeEnvironmentStringsW(value); }
+    } environment{GetEnvironmentStringsW()};
+    requireWin32(environment.value != nullptr, "protected app environment unavailable");
+    requireWin32(CreateProcessWithTokenW(token, LOGON_WITH_PROFILE, path.c_str(), command.data(),
+        CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, environment.value, directory.c_str(),
+        &startup, &process), "protected app launch failed");
     Handle child(process.hProcess), thread(process.hThread);
-    if (!AssignProcessToJobObject(job, child.value) || ResumeThread(thread.value) == DWORD(-1)) {
-        const auto error = GetLastError();
+    try {
+        Handle childToken;
+        requireWin32(OpenProcessToken(child.value, TOKEN_QUERY, &childToken.value),
+                     "protected app token unavailable");
+        verifyUnelevatedToken(childToken.value);
+        requireWin32(AssignProcessToJobObject(job, child.value), "cannot track protected application");
+        requireWin32(ResumeThread(thread.value) != DWORD(-1), "cannot resume protected application");
+    } catch (...) {
         TerminateProcess(child.value, 1);
-        SetLastError(error);
-        requireWin32(false, "cannot track protected application");
+        throw;
     }
 }
 
@@ -397,6 +506,7 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
         "configured app outside WFP manifest");
     require(scope.call(L"status-lock") == 2 * scope.identities, "persistent lock missing");
     require(!running(settings.claude), "close existing protected app before starting");
+    Handle appToken = unelevatedInteractiveToken();
 
     Watchdog watchdog(root, scope);
     Gate gate(settings, log);
@@ -422,7 +532,7 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
         require(scope.call(L"status-lock") == 0 &&
             scope.call(L"status") >= 2 * scope.identities, "WFP unlock verification failed");
         require(gate.safe() && watchdog.alive(), "gateway or watchdog not verified before app launch");
-        startApp(settings.claude, job.value);
+        startApp(settings.claude, job.value, appToken.value);
         log.write("Claude started");
         auto lastSeen = now();
         auto nextInventory = now();
@@ -431,7 +541,7 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
             if (!gate.fresh()) { gate.stop("verification lease expired"); break; }
             gate.acceptClients();
             if (gate.safe() && WaitForSingleObject(request.value, 0) == WAIT_OBJECT_0) {
-                startApp(settings.claude, job.value);
+                startApp(settings.claude, job.value, appToken.value);
                 lastSeen = now();
                 log.write("Claude requested");
             }

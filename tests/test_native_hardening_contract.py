@@ -23,11 +23,34 @@ def test_manager_enters_active_phase_before_first_wfp_unlock():
     assert phase < unlock
 
 
+def test_claude_launch_requires_verified_unelevated_token():
+    source = (ROOT / "native/session.cpp").read_text(encoding="utf-8")
+    launch = source[source.index("static void startApp"):source.index("static void verifyLegacyInChild")]
+    assert "TokenLinkedToken" in source
+    assert "DuplicateTokenEx" in source
+    assert "TokenElevationTypeFull" in source
+    assert "TokenElevationTypeLimited" in source
+    assert "SECURITY_MANDATORY_HIGH_RID" in source
+    assert "WinBuiltinAdministratorsSid" in source
+    assert "SeDebugPrivilege" in source
+    assert "CreateProcessWithTokenW" in launch
+    assert "CREATE_UNICODE_ENVIRONMENT" in launch
+    assert "GetEnvironmentStringsW" in launch
+    assert "CreateProcessW(" not in launch
+    assert source.index("Handle appToken = unelevatedInteractiveToken()") < source.index('scope.call(L"unlock")')
+    assert launch.index("verifyUnelevatedToken(token)") < launch.index("CreateProcessWithTokenW")
+    assert launch.index("OpenProcessToken(child.value") < launch.index("ResumeThread")
+    assert launch.index("verifyUnelevatedToken(childToken.value)") < launch.index("ResumeThread")
+    assert launch.index("AssignProcessToJobObject") < launch.index("ResumeThread")
+    assert "--proxy-server=http://127.0.0.1:17891" in launch
+
+
 def test_build_script_builds_native_binaries_and_logs():
     source = (ROOT / "windows/Build-Native.ps1").read_text(encoding="utf-8-sig")
     assert "AISLiteNative" in source
     assert "AISLiteWatchdog" in source
     assert "-luuid" in source
+    assert "-ladvapi32" in source
     assert "Start-Transcript" in source
 
 
