@@ -49,8 +49,11 @@ def test_controller_authenticates_listener_before_sending_bearer_token():
     assert "WaitForSingleObject(process, 0) == WAIT_TIMEOUT" in pinning
     assert "listenerOwner(settings.controller) == owner" in pinning
     assert "listenerOwner(17892) == owner" in pinning
-    assert verifier.index("verifyControllerProcess") < verifier.index("Authorization: Bearer")
-    assert verifier.index("requirePinnedController") < verifier.index("httpGet")
+    transport = policy[policy.index("inline std::string getController("):policy.index("inline void verifyController(")]
+    assert verifier.index("verifyControllerProcess") < verifier.index("getController")
+    assert transport.index("requirePinnedController") < transport.index("controllerConnectionOwnedBy")
+    assert transport.index("controllerConnectionOwnedBy") < transport.index("Authorization: Bearer")
+    assert "row.dwOwningPid == owner" in policy
     assert "Get-FileHash -LiteralPath $image.FullName" in setup
     assert "FlClashHelperService" in setup
     assert "$service.ProcessId -ne $processInfo.ParentProcessId" in setup

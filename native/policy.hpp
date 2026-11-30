@@ -6,6 +6,7 @@
 #include <iphlpapi.h>
 #include <sddl.h>
 #include <bcrypt.h>
+#include <charconv>
 #include <winhttp.h>
 #include <algorithm>
 #include <array>
@@ -267,14 +268,19 @@ inline std::string httpGet(const std::wstring& host, unsigned short port, const 
     return result;
 }
 
-inline DWORD listenerOwner(unsigned short port) {
+inline std::vector<unsigned char> tcpOwnerTable(TCP_TABLE_CLASS type) {
     DWORD size = 0;
-    require(GetExtendedTcpTable(nullptr, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0)
+    require(GetExtendedTcpTable(nullptr, &size, FALSE, AF_INET, type, 0)
             == ERROR_INSUFFICIENT_BUFFER, "cannot size listener table");
     std::vector<unsigned char> buffer(size + 4096);
     size = static_cast<DWORD>(buffer.size());
-    require(GetExtendedTcpTable(buffer.data(), &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0)
-            == NO_ERROR, "cannot read listener table");
+    require(GetExtendedTcpTable(buffer.data(), &size, FALSE, AF_INET, type, 0)
+            == NO_ERROR, "cannot read TCP owner table");
+    return buffer;
+}
+
+inline DWORD listenerOwner(unsigned short port) {
+    const auto buffer = tcpOwnerTable(TCP_TABLE_OWNER_PID_LISTENER);
     const auto table = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(buffer.data());
     DWORD owner = 0;
     for (DWORD i = 0; i < table->dwNumEntries; ++i) {
@@ -347,6 +353,81 @@ inline void requirePinnedController(const Settings& settings, DWORD owner, HANDL
             "controller listener changed");
 }
 
+inline bool controllerConnectionOwnedBy(SOCKET socket, unsigned short port, DWORD owner) {
+    sockaddr_in local{};
+    int length = sizeof(local);
+    require(getsockname(socket, reinterpret_cast<sockaddr*>(&local), &length) == 0,
+        "cannot inspect controller connection");
+    const auto buffer = tcpOwnerTable(TCP_TABLE_OWNER_PID_CONNECTIONS);
+    const auto table = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(buffer.data());
+    for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+        const auto& row = table->table[i];
+        if (row.dwState == MIB_TCP_STATE_ESTAB && row.dwLocalAddr == htonl(INADDR_LOOPBACK) &&
+            row.dwRemoteAddr == local.sin_addr.s_addr && ntohs(static_cast<u_short>(row.dwLocalPort)) == port &&
+            static_cast<u_short>(row.dwRemotePort) == local.sin_port && row.dwOwningPid == owner) {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline std::string getController(const Settings& settings, DWORD owner, HANDLE process, const std::string& path) {
+    struct Connection {
+        SOCKET value = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        ~Connection() { if (value != INVALID_SOCKET) closesocket(value); }
+    } connection;
+    require(connection.value != INVALID_SOCKET, "cannot open controller socket");
+    sockaddr_in target{};
+    target.sin_family = AF_INET;
+    target.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    target.sin_port = htons(settings.controller);
+    DWORD timeout = 1400;
+    require(setsockopt(connection.value, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout),
+        sizeof(timeout)) == 0 && setsockopt(connection.value, SOL_SOCKET, SO_RCVTIMEO,
+        reinterpret_cast<const char*>(&timeout), sizeof(timeout)) == 0, "cannot bound controller socket");
+    if (connect(connection.value, reinterpret_cast<const sockaddr*>(&target), sizeof(target)) != 0)
+        throw NetworkError(static_cast<DWORD>(WSAGetLastError()));
+    requirePinnedController(settings, owner, process);
+    require(controllerConnectionOwnedBy(connection.value, settings.controller, owner),
+        "connected controller belongs to another process");
+
+    // HTTP/1.0 asks the local Go controller for a close-delimited, uncompressed response.
+    const std::string request = "GET " + path + " HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n"
+        "Authorization: Bearer " + settings.secret + "\r\n\r\n";
+    for (size_t offset = 0; offset < request.size();) {
+        const int count = send(connection.value, request.data() + offset,
+            static_cast<int>(request.size() - offset), 0);
+        if (count <= 0) throw NetworkError(static_cast<DWORD>(WSAGetLastError()));
+        offset += static_cast<size_t>(count);
+    }
+
+    constexpr size_t bodyLimit = 524288, headerLimit = 16384;
+    const auto deadline = GetTickCount64() + timeout;
+    std::string response;
+    char chunk[4096];
+    for (;;) {
+        require(GetTickCount64() < deadline, "controller response deadline expired");
+        const int count = recv(connection.value, chunk, sizeof(chunk), 0);
+        if (count < 0) throw NetworkError(static_cast<DWORD>(WSAGetLastError()));
+        if (count == 0) break;
+        require(response.size() + static_cast<size_t>(count) <= bodyLimit + headerLimit,
+            "controller response too large");
+        response.append(chunk, count);
+    }
+    const size_t headerEnd = response.find("\r\n\r\n");
+    require(headerEnd != std::string::npos && headerEnd <= headerLimit &&
+        (response.starts_with("HTTP/1.0 ") || response.starts_with("HTTP/1.1 ")),
+        "invalid controller HTTP response");
+    unsigned status = 0;
+    const auto statusBegin = response.data() + 9;
+    const auto statusEnd = statusBegin + 3;
+    require(response.size() > 12 && response[12] == ' ' &&
+        std::from_chars(statusBegin, statusEnd, status).ptr == statusEnd, "invalid controller HTTP status");
+    if (status == 429 || (status >= 500 && status <= 599)) throw NetworkError(status);
+    require(status == 200 && response.size() - headerEnd - 4 <= bodyLimit, "controller HTTP response refused");
+    return response.substr(headerEnd + 4);
+}
+
 inline void verifyController(const Settings& settings) {
     verifyRoute(settings);
     const auto owner = listenerOwner(settings.controller);
@@ -356,13 +437,10 @@ inline void verifyController(const Settings& settings) {
     verifyControllerProcess(settings, owner, process.value);
     require(settings.secret.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~+/=")
             == std::string::npos, "unsupported controller secret format");
-    const std::wstring headers = L"Authorization: Bearer " +
-        std::wstring(settings.secret.begin(), settings.secret.end()) + L"\r\n";
-    const auto get = [&](const std::wstring& path) {
-        requirePinnedController(settings, owner, process.value);
-        return parseJson(httpGet(L"127.0.0.1", settings.controller, path, headers.c_str(), false, 524288));
+    const auto get = [&](const std::string& path) {
+        return parseJson(getController(settings, owner, process.value, path));
     };
-    const auto live = get(L"/configs");
+    const auto live = get("/configs");
     const auto& tun = live.at("tun");
     const auto& hijack = tun.at("dns-hijack");
     require(live.at("mode") == "rule" && live.at("ipv6") == false &&
@@ -381,10 +459,10 @@ inline void verifyController(const Settings& settings) {
     require(!device.empty() && GetIfEntry2(&dnsInterface) == NO_ERROR &&
             _wcsicmp(dnsInterface.Alias, utf8Path(device).c_str()) == 0,
             "FlClash does not own the Windows DNS route");
-    std::wstring route = L"/proxies/";
-    constexpr wchar_t hex[] = L"0123456789ABCDEF";
+    std::string route = "/proxies/";
+    constexpr char hex[] = "0123456789ABCDEF";
     for (unsigned char c : settings.node) {
-        route += L'%';
+        route += '%';
         route += hex[c >> 4];
         route += hex[c & 15];
     }
