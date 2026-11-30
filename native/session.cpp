@@ -271,15 +271,40 @@ static std::vector<unsigned char> tokenData(HANDLE token, TOKEN_INFORMATION_CLAS
     return data;
 }
 
-static void requireDesktopToken(HANDLE token, HANDLE expected) {
-    require(tokenValue<TOKEN_ELEVATION_TYPE>(token, TokenElevationType) == TokenElevationTypeLimited &&
-        !tokenValue<TOKEN_ELEVATION>(token, TokenElevation).TokenIsElevated,
-        "Claude requires a filtered UAC token");
+static void requireDesktopToken(HANDLE token, HANDLE expected, bool packagedChild = false) {
+    const auto type = tokenValue<TOKEN_ELEVATION_TYPE>(token, TokenElevationType);
+    const auto elevated = tokenValue<TOKEN_ELEVATION>(token, TokenElevation).TokenIsElevated;
+    // Windows may attach a package token without a linked elevation token.
+    // The shell must still be the filtered member of the current UAC pair.
+    if (elevated || (type != TokenElevationTypeLimited && !(packagedChild && type == TokenElevationTypeDefault))) {
+        throw std::runtime_error("Claude token rejected (type=" + std::to_string(type) +
+            ", elevated=" + std::to_string(elevated) + ")");
+    }
     const auto label = tokenData(token, TokenIntegrityLevel);
     const auto sid = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(label.data())->Label.Sid;
     const auto rid = *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) - 1);
     require(rid >= SECURITY_MANDATORY_MEDIUM_RID && rid < SECURITY_MANDATORY_HIGH_RID,
         "Claude requires medium integrity");
+    const auto groups = tokenData(token, TokenGroups);
+    const auto memberships = reinterpret_cast<const TOKEN_GROUPS*>(groups.data());
+    for (DWORD i = 0; i < memberships->GroupCount; ++i) {
+        const auto& group = memberships->Groups[i];
+        require(!(group.Attributes & SE_GROUP_ENABLED) || !IsWellKnownSid(group.Sid, WinBuiltinAdministratorsSid),
+            "Claude token has enabled administrator membership");
+    }
+    const auto privileges = tokenData(token, TokenPrivileges);
+    const auto assigned = reinterpret_cast<const TOKEN_PRIVILEGES*>(privileges.data());
+    for (const auto name : {L"SeAssignPrimaryTokenPrivilege", L"SeBackupPrivilege", L"SeDebugPrivilege",
+                            L"SeImpersonatePrivilege", L"SeLoadDriverPrivilege", L"SeRestorePrivilege",
+                            L"SeTakeOwnershipPrivilege", L"SeTcbPrivilege"}) {
+        LUID dangerous{};
+        requireWin32(LookupPrivilegeValueW(nullptr, name, &dangerous), "cannot resolve administrative privilege");
+        for (DWORD i = 0; i < assigned->PrivilegeCount; ++i) {
+            const auto& id = assigned->Privileges[i].Luid;
+            require(id.HighPart != dangerous.HighPart || id.LowPart != dangerous.LowPart,
+                "Claude token retains an administrative privilege");
+        }
+    }
     const auto actualUser = tokenData(token, TokenUser);
     const auto expectedUser = tokenData(expected, TokenUser);
     require(EqualSid(reinterpret_cast<const TOKEN_USER*>(actualUser.data())->User.Sid,
@@ -382,8 +407,8 @@ static void startApp(const fs::path& path, const fs::path& alias, HANDLE job, HA
     try {
         Handle actual;
         requireWin32(OpenProcessToken(child.value, TOKEN_QUERY, &actual.value), "open Claude token failed");
-        requireDesktopToken(actual.value, desktop);
         requireClaudeIdentity(child.value, path);
+        requireDesktopToken(actual.value, desktop, true);
         requireWin32(AssignProcessToJobObject(job, child.value), "cannot track protected application");
         requireWin32(ResumeThread(thread.value) != DWORD(-1), "cannot resume protected application");
     } catch (...) {

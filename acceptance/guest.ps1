@@ -159,7 +159,7 @@ rules:
     $manager = Get-Process -Name AISLiteNative | Where-Object Path -eq "$runtime\bin\AISLiteNative.exe" | Select-Object -First 1
     Assert-Condition ($null -ne $manager) 'The protected native manager is absent.'
     $info = [AcceptanceProcess]::Describe($app)
-    Assert-Condition ($info[0] -ge 8192 -and $info[0] -lt 12288 -and $info[1] -eq 3 -and $info[2] -eq 0 -and $app.SessionId -eq $manager.SessionId) 'Claude process token is not the filtered desktop token.'
+    Assert-Condition ($info[0] -ge 8192 -and $info[0] -lt 12288 -and ($info[1] -eq 1 -or $info[1] -eq 3) -and $info[2] -eq 0 -and $app.SessionId -eq $manager.SessionId) 'Claude process token is not the filtered desktop token.'
     Assert-Condition ((Get-LockCount) -eq 0) 'WFP emergency lock was not released for the active guarded session.'
     Send-Stage ("PASS Claude started with IL=$($info[0]) elevationType=$($info[1]) elevated=$($info[2])")
 

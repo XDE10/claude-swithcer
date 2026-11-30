@@ -52,11 +52,13 @@ def test_manager_validates_filtered_token_before_unlock_and_child_before_resume(
     assert "TokenLinkedToken" not in source
     assert "requireDesktopToken(desktop.value, elevated.value)" in source
     assert "SECURITY_MANDATORY_HIGH_RID" in source
+    assert "WinBuiltinAdministratorsSid" in source and "TokenPrivileges" in source
+    assert "packagedChild && type == TokenElevationTypeDefault" in source
     assert launch.index("PROC_THREAD_ATTRIBUTE_PARENT_PROCESS") < launch.index("CreateProcessW(alias.c_str()")
     assert "GetPackageFamilyName(child" in source
     assert "Microsoft/WindowsApps/claude-desktop.exe" in source
     assert "CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT" in launch
-    assert launch.index("requireDesktopToken(actual.value, desktop)") < launch.index("AssignProcessToJobObject")
+    assert launch.index("requireDesktopToken(actual.value, desktop, true)") < launch.index("AssignProcessToJobObject")
     assert launch.index("requireClaudeIdentity(child.value, path)") < launch.index("AssignProcessToJobObject")
     assert launch.index("AssignProcessToJobObject") < launch.index("ResumeThread")
     assert "TerminateProcess(child.value, 1)" in launch
