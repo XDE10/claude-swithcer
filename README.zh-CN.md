@@ -15,9 +15,9 @@
 ```text
 Open-Claude.cmd / 开始菜单快捷方式
   └─ Windows 计划任务（\AISLite-Protected-Claude，最高权限，支持电池运行）
-       └─ windows/Lite-Hidden-TaskHost.vbs（无窗口调度）
-            └─ windows/Auto-Reconcile.ps1（一次性预检：自动发现新版 Store Claude、刷新清单、校验 WFP 锁）
-                 └─ bin/AISLiteNative.exe（原生 C++ 会话管理器与本地回环网关）
+       └─ %ProgramFiles%\AISLite\windows\Lite-Hidden-TaskHost.vbs（无窗口调度）
+            └─ %ProgramFiles%\AISLite\windows\Auto-Reconcile.ps1（一次性预检：自动发现新版 Store Claude、刷新清单、校验 WFP 锁）
+                 └─ %ProgramFiles%\AISLite\bin\AISLiteNative.exe（原生 C++ 会话管理器与本地回环网关）
                       ├─ 127.0.0.1:17891 ──► FlClash 专用监听 127.0.0.1:17892 ──► 指定固定出站节点
                       ├─ 独立看门狗 bin/AISLiteWatchdog.exe（管理器卡死/挂起 8 秒内先锁 WFP 再强杀）
                       └─ Job Object（KILL_ON_JOB_CLOSE）托管 Claude Desktop（--proxy-server=http://127.0.0.1:17891）
@@ -27,12 +27,13 @@ Open-Claude.cmd / 开始菜单快捷方式
 - **WFP 内核级锁网**：空闲或任何校验失败时，WFP 阻断 Claude 全部可执行文件及其 AppContainer SID 的所有 IPv4/IPv6 出站；放行期间也**仅允许** TCP 访问 `127.0.0.1:17891`。
 - **解锁前四重硬校验**：`AISLiteNative.exe` 在解除 WFP 紧急锁之前，会依次校验：（1）无冲突遗留任务；（2）FlClash 当前生效的 `config.yaml` 中存在唯一监听 `ai-switcher-lite-in`（`127.0.0.1:17892`、`udp: false`）；（3）FlClash Controller API 处于 `rule` 模式、`ipv6=false`、TUN 与 `auto-route` 开启、`dns-hijack` 包含 `any:53`，且目标节点是具体出站节点（拒绝 `DIRECT` / 策略组）；（4）经 `17892` 访问 `api.ipify.org` 与 `ipinfo.io/ip` 两次出口 IP 都严格等于 `approved_ip`。
 - **运行期巡检 + 8 秒看门狗兜底**：每 1 秒巡检 Controller（7 秒租约）、每 15 秒巡检出口 IP（35 秒租约）；若管理器异常卡死，独立看门狗会在 8 秒内**先重新上 WFP 锁，再终止管理器和 Claude 进程组**。
+- **管理员所有的提权运行目录**：安装脚本只把任务宿主、协调脚本、管理器、看门狗、WFP helper 与可变状态部署到 `%ProgramFiles%\AISLite`，移除继承写权限、限制所有者权限、拒绝重解析点，并仅向任务用户授予读取/执行任务的权限；计划任务不会再访问可写源码目录。
 
 ---
 
 ## 目录结构（扁平单目录，零外层嵌套）
 
-项目根目录同时作为 Git 仓库与运行目录，所有个人私有配置、编译产物和运行日志均由 `.gitignore` 严格隔离，绝不上传。
+项目根目录是源码与编译目录；管理员安装脚本会把计划任务可达的完整运行时单独部署到 `%ProgramFiles%\AISLite`。源码目录中的个人配置与编译产物仍由 `.gitignore` 隔离。
 
 ```text
 .
@@ -41,13 +42,13 @@ Open-Claude.cmd / 开始菜单快捷方式
 ├── AGENTS.md                        # 给 AI Agent 看的自动化部署与安全红线规范
 ├── native/                          # 完整 C++20 / C 源码（session / policy / guard / watchdog / wfp_guard）
 ├── windows/
-│   ├── Setup-ClaudeGuard.ps1        # 一键初始化 & 计划任务迁移脚本（需管理员权限）
+│   ├── Setup-ClaudeGuard.ps1        # 受保护运行时部署与计划任务初始化（需管理员权限）
 │   ├── Build-Native.ps1             # MinGW-w64 原生编译脚本
 │   ├── Auto-Reconcile.ps1           # 启动前自动发现新版 Store Claude 并校验 WFP 锁
 │   ├── Lite-Hidden-TaskHost.vbs     # 计划任务无窗宿主
 │   ├── Launch-Protected-Claude.vbs  # 静默启动脚本
 │   ├── Wfp-Control.ps1              # 手动查看/上锁/解锁 WFP 规则工具
-│   └── Verify-NativeTasks.ps1       # 校验计划任务绑定正确且无常驻脚本进程
+│   └── Verify-NativeTasks.ps1       # 校验运行时/任务 ACL、绑定及无常驻脚本进程
 ├── tests/                           # 源码契约测试、PowerShell 函数测试、看门狗集成测试
 ├── bin/                             # [不上传] 编译产物：AISLiteNative.exe / AISLiteWatchdog.exe / wfp_guard.exe
 ├── private/                         # [不上传] 本机配置 config.json 与进程清单 claude-manifest.txt
@@ -105,9 +106,10 @@ function main(config) {
 ```
 脚本会自动完成：
 1. 自动识别本机 Store 版 Claude Desktop，生成 `private/config.json` 与 `private/claude-manifest.txt`；
-2. 安装 fail-closed WFP 持久锁与基础规则；
-3. 注册 `\AISLite-Protected-Claude` 计划任务（最高权限，且**默认允许使用电池启动、拔电不中断**）；
-4. 自动运行 `bin\AISLiteNative.exe --audit` 验证 FlClash、TUN、监听端口与固定出口 IP 全绿通过。
+2. 把完整运行时与状态复制到管理员所有的 `%ProgramFiles%\AISLite`，并验证所有 ACL；
+3. 安装 fail-closed WFP 持久锁与基础规则；
+4. 以受保护运行目录注册 `\AISLite-Protected-Claude`，任务用户仅有读取/执行权限（最高权限，且**默认允许使用电池启动、拔电不中断**）；
+5. 自动运行受保护的 `AISLiteNative.exe --audit` 验证 FlClash、TUN、监听端口与固定出口 IP 全绿通过。
 
 ### 4. 启动 Claude
 直接双击根目录的 `Open-Claude.cmd`（或用指向 `\AISLite-Protected-Claude` 的开始菜单快捷方式）即可受保护启动。
@@ -118,12 +120,12 @@ function main(config) {
 
 ```powershell
 # 仅跑启动前校验（不解锁 WFP、不打开 Claude）
-.\bin\AISLiteNative.exe --audit
+& "$env:ProgramFiles\AISLite\bin\AISLiteNative.exe" --audit
 
 # 只读查看当前 WFP 锁与基础过滤规则数
-.\windows\Wfp-Control.ps1 -Mode Inspect
+.\windows\Wfp-Control.ps1 -Mode Inspect -Root "$env:ProgramFiles\AISLite"
 
-# 移动项目文件夹位置后，一键刷新计划任务路径并解除电池限制（需管理员）
+# 重新部署已编译产物并刷新受保护计划任务（需管理员）
 .\windows\Setup-ClaudeGuard.ps1 -UpdateTaskOnly
 
 # 运行自动化契约与函数测试

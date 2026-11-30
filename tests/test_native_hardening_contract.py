@@ -31,15 +31,17 @@ def test_build_script_builds_native_binaries_and_logs():
     assert "Start-Transcript" in source
 
 
-def test_task_verifier_checks_native_host_and_handles_comhandler():
+def test_task_verifier_checks_protected_native_host_and_action_shape():
     source = (ROOT / "windows/Verify-NativeTasks.ps1").read_text(encoding="utf-8-sig")
-    assert r"Lite-Hidden-TaskHost\.vbs" in source
+    assert r"windows\Lite-Hidden-TaskHost.vbs" in source
     assert r"bin\AISLiteNative.exe" in source
     assert "projectScopedLegacyManagers" in source
     assert "verifierProcessId = $PID" in source
     assert "$_.ProcessId -ne $PID" in source
-    assert "PSObject.Properties[$propertyName]" in source
-    assert "Get-ScheduledTaskActionText -Action $_" in source
+    assert "PSObject.Properties['Execute']" in source
+    assert "PSObject.Properties['Arguments']" in source
+    assert "Assert-ProtectedRuntime" in source
+    assert "Assert-ProtectedTaskSecurity" in source
     assert "$_.Arguments" not in source
 
 

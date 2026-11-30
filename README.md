@@ -15,9 +15,9 @@ It guarantees that Claude Desktop can only reach the internet through your singl
 ```text
 Open-Claude.cmd / Start Menu
   └─ Scheduled Task (\AISLite-Protected-Claude, elevated, battery-safe)
-       └─ windows/Lite-Hidden-TaskHost.vbs
-            └─ windows/Auto-Reconcile.ps1 (one-shot: refresh Store Claude manifest + verify WFP lock)
-                 └─ bin/AISLiteNative.exe (native C++ session manager & loopback gateway)
+       └─ %ProgramFiles%\AISLite\windows\Lite-Hidden-TaskHost.vbs
+            └─ %ProgramFiles%\AISLite\windows\Auto-Reconcile.ps1 (one-shot: refresh Store Claude manifest + verify WFP lock)
+                 └─ %ProgramFiles%\AISLite\bin\AISLiteNative.exe (native C++ session manager & loopback gateway)
                       ├─ 127.0.0.1:17891 ──► FlClash dedicated listener 127.0.0.1:17892 ──► Approved fixed node
                       ├─ Independent watchdog: bin/AISLiteWatchdog.exe (re-locks WFP within 8s if manager hangs)
                       └─ Job Object (KILL_ON_JOB_CLOSE) hosting Claude Desktop (--proxy-server=http://127.0.0.1:17891)
@@ -27,12 +27,13 @@ Open-Claude.cmd / Start Menu
 - **Fail-closed WFP kernel lock:** While idle or on any health-check failure, WFP blocks all IPv4/IPv6 egress for Claude executables and its AppContainer SID. When active, WFP permits **only** TCP loopback to `127.0.0.1:17891`.
 - **Four-stage pre-unlock verification:** Before unlocking WFP, `AISLiteNative.exe` verifies (1) no conflicting legacy tasks, (2) exact `listeners` entry `ai-switcher-lite-in` (`127.0.0.1:17892`, `udp: false`) in FlClash's active `config.yaml`, (3) FlClash controller API (`mode=rule`, `ipv6=false`, TUN + `auto-route` + `any:53` DNS hijack, concrete outbound node), and (4) dual-endpoint egress IP check (`api.ipify.org` and `ipinfo.io/ip`) matching `approved_ip`.
 - **Continuous monitoring + 8s watchdog failover:** Re-checks controller every 1s (7s lease) and egress IP every 15s (35s lease). If the manager crashes or freezes, `AISLiteWatchdog.exe` reapplies the WFP lock **before** terminating the manager and its Job Object.
+- **Administrator-owned elevated runtime:** Setup copies the task host, reconciler, manager, watchdog, helper, and mutable state into `%ProgramFiles%\AISLite`, removes inherited write access, constrains owner rights, rejects reparse points, and gives the task user read/execute-only task permissions. The writable source checkout is never task-reached.
 
 ---
 
 ## Directory Layout
 
-Everything lives in one flat repository root—no nested folders. Local secrets, binaries, logs, and reports are excluded by `.gitignore`.
+The repository remains a flat source/build tree. Elevated setup deploys the complete task-reached runtime separately under `%ProgramFiles%\AISLite`; local source secrets and build outputs remain excluded by `.gitignore`.
 
 ```text
 .
@@ -41,13 +42,13 @@ Everything lives in one flat repository root—no nested folders. Local secrets,
 ├── AGENTS.md                        # Automated deployment & invariant guide for AI agents
 ├── native/                          # C++20 / C source (session, policy, guard, watchdog, wfp_guard)
 ├── windows/
-│   ├── Setup-ClaudeGuard.ps1        # One-click setup & task migration (Administrator)
+│   ├── Setup-ClaudeGuard.ps1        # Protected runtime deployment & task setup (Administrator)
 │   ├── Build-Native.ps1             # MinGW-w64 build script
 │   ├── Auto-Reconcile.ps1           # Startup Store-package discovery & WFP lock verifier
 │   ├── Lite-Hidden-TaskHost.vbs     # Hidden task scheduler wrapper
 │   ├── Launch-Protected-Claude.vbs  # Silent launcher wrapper
 │   ├── Wfp-Control.ps1              # Manual WFP inspect / lock / open utility
-│   └── Verify-NativeTasks.ps1       # Verifies scheduled task wiring & no resident script managers
+│   └── Verify-NativeTasks.ps1       # Verifies runtime/task ACLs, wiring & no resident script managers
 ├── tests/                           # Contract tests, PowerShell function tests, watchdog test
 ├── bin/                             # [gitignored] Built EXEs: AISLiteNative, AISLiteWatchdog, wfp_guard
 ├── private/                         # [gitignored] Local config.json & claude-manifest.txt
@@ -108,9 +109,10 @@ Run in an **Administrator** PowerShell window from the repo root:
 ```
 This automatically:
 1. Detects Store Claude Desktop and generates `private/config.json` + `private/claude-manifest.txt`.
-2. Installs the fail-closed WFP lock and base filters.
-3. Registers `\AISLite-Protected-Claude` (elevated, **allowed on battery power**).
-4. Runs `bin\AISLiteNative.exe --audit` to verify FlClash, TUN, listener, and exit IP.
+2. Copies the complete runtime and state to administrator-owned `%ProgramFiles%\AISLite` and verifies its ACLs.
+3. Installs the fail-closed WFP lock and base filters.
+4. Registers `\AISLite-Protected-Claude` against the protected runtime with a read/execute-only user task ACL (elevated, **allowed on battery power**).
+5. Runs the protected `AISLiteNative.exe --audit` to verify FlClash, TUN, listener, and exit IP.
 
 ### 4. Launch Claude
 Double-click `Open-Claude.cmd` (or trigger `\AISLite-Protected-Claude` from a Start Menu shortcut).
@@ -121,12 +123,12 @@ Double-click `Open-Claude.cmd` (or trigger `\AISLite-Protected-Claude` from a St
 
 ```powershell
 # Preflight audit without launching Claude
-.\bin\AISLiteNative.exe --audit
+& "$env:ProgramFiles\AISLite\bin\AISLiteNative.exe" --audit
 
 # Inspect WFP filter counts (read-only)
-.\windows\Wfp-Control.ps1 -Mode Inspect
+.\windows\Wfp-Control.ps1 -Mode Inspect -Root "$env:ProgramFiles\AISLite"
 
-# Update scheduled task path after moving this folder (Administrator)
+# Redeploy rebuilt artifacts and refresh the protected task (Administrator)
 .\windows\Setup-ClaudeGuard.ps1 -UpdateTaskOnly
 
 # Run unit & contract tests
