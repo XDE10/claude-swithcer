@@ -335,8 +335,10 @@ static void startApp(const fs::path& path, HANDLE job, HANDLE desktop) {
     const auto directory = path.parent_path();
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
+    wchar_t desktopName[] = L"winsta0\\default";
+    startup.lpDesktop = desktopName;
     PROCESS_INFORMATION process{};
-    requireWin32(CreateProcessWithTokenW(desktop, 0, path.c_str(), command.data(),
+    requireWin32(CreateProcessAsUserW(desktop, path.c_str(), command.data(), nullptr, nullptr, FALSE,
         CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, environment.data(), directory.c_str(), &startup, &process),
         "protected app launch failed");
     Handle child(process.hProcess), thread(process.hThread);
