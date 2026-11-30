@@ -269,10 +269,14 @@ inline void verifyController(const Settings& settings) {
     const auto node = get(route);
     auto type = node.at("type").get<std::string>();
     for (auto& c : type) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    const std::set<std::string> prohibited{"DIRECT","REJECT","REJECT-DROP","PASS","COMPATIBLE",
-        "SELECTOR","URLTEST","FALLBACK","LOADBALANCE"};
-    require(!type.empty() && !prohibited.contains(type) &&
-            node.value("name", settings.node) == settings.node, "node is not an approved concrete outbound");
+    // Mihomo controller leaf types reviewed for this policy. Unknown or newly introduced
+    // types remain locked out until their routing semantics and controller shape are reviewed.
+    static const std::set<std::string> concreteTypesV1{"ANYTLS","HTTP","HYSTERIA","HYSTERIA2",
+        "MASQUE","MIERU","SHADOWSOCKS","SHADOWSOCKSR","SNELL","SOCKS5","SSH","TROJAN",
+        "TUIC","VLESS","VMESS","WIREGUARD"};
+    require(concreteTypesV1.contains(type) && !node.contains("all") && !node.contains("now") &&
+            node.at("name").get<std::string>() == settings.node,
+            "node is not an approved concrete outbound");
 }
 
 inline void verifyEgress(const Settings& settings) {
