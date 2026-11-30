@@ -5,8 +5,7 @@
 #include <windows.h>
 #include <iphlpapi.h>
 #include <sddl.h>
-#include <wintrust.h>
-#include <softpub.h>
+#include <bcrypt.h>
 #include <winhttp.h>
 #include <algorithm>
 #include <array>
@@ -27,17 +26,33 @@ inline void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-inline std::array<unsigned char, 32> sha256Bytes(const std::string& text) {
-    require(text.size() == 64, "invalid signer fingerprint");
-    std::array<unsigned char, 32> result{};
-    const auto nibble = [](char value) -> unsigned char {
-        if (value >= '0' && value <= '9') return static_cast<unsigned char>(value - '0');
-        if (value >= 'a' && value <= 'f') return static_cast<unsigned char>(value - 'a' + 10);
-        if (value >= 'A' && value <= 'F') return static_cast<unsigned char>(value - 'A' + 10);
-        throw std::runtime_error("invalid signer fingerprint");
-    };
-    for (size_t i = 0; i < result.size(); ++i)
-        result[i] = static_cast<unsigned char>((nibble(text[i * 2]) << 4) | nibble(text[i * 2 + 1]));
+inline std::string sha256File(const fs::path& path, size_t limit) {
+    std::ifstream input(path, std::ios::binary);
+    require(bool(input), "cannot read file for hashing");
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    require(BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0,
+            "SHA256 unavailable");
+    BCRYPT_HASH_HANDLE state = nullptr;
+    auto status = BCryptCreateHash(algorithm, &state, nullptr, 0, nullptr, 0, 0);
+    unsigned char bytes[32768], hash[32];
+    size_t total = 0;
+    while (status == 0 && input) {
+        input.read(reinterpret_cast<char*>(bytes), sizeof(bytes));
+        const auto count = static_cast<ULONG>(input.gcount());
+        total += count;
+        if (total > limit) break;
+        status = BCryptHashData(state, bytes, count, 0);
+    }
+    if (status == 0) status = BCryptFinishHash(state, hash, sizeof(hash), 0);
+    if (state) BCryptDestroyHash(state);
+    BCryptCloseAlgorithmProvider(algorithm, 0);
+    require(status == 0 && input.eof() && total <= limit, "hash failed");
+    constexpr char hex[] = "0123456789abcdef";
+    std::string result;
+    for (auto value : hash) {
+        result += hex[value >> 4];
+        result += hex[value & 15];
+    }
     return result;
 }
 
@@ -111,7 +126,8 @@ struct Settings {
     fs::path claude;
     fs::path flclash;
     std::string ip, node, secret;
-    std::array<unsigned char, 32> flclashSigner;
+    std::string flclashHash;
+    bool flclashService;
     std::vector<unsigned char> taskUserSid;
     unsigned short controller;
 
@@ -119,7 +135,7 @@ struct Settings {
         auto config = parseJson(readFile(root / "private/config.json", 65536));
         const std::set<std::string> allowed{"proxy_port", "controller_port", "gateway_port",
             "approved_ip", "approved_node", "controller_secret", "claude_exe", "kiro_exe",
-            "require_tun", "flclash_config_file", "flclash_exe", "flclash_signer_sha256",
+            "require_tun", "flclash_config_file", "flclash_exe", "flclash_sha256", "flclash_service",
             "task_user_sid"};
         require(config.is_object(), "invalid settings");
         for (auto i = config.begin(); i != config.end(); ++i)
@@ -151,7 +167,10 @@ struct Settings {
         yaml = utf8Path(config.at("flclash_config_file").get<std::string>());
         claude = utf8Path(config.at("claude_exe").get<std::string>());
         flclash = utf8Path(config.at("flclash_exe").get<std::string>());
-        flclashSigner = sha256Bytes(config.at("flclash_signer_sha256").get<std::string>());
+        flclashHash = config.at("flclash_sha256").get<std::string>();
+        require(flclashHash.size() == 64 && flclashHash.find_first_not_of("0123456789abcdef") == std::string::npos,
+            "invalid FlClash binary fingerprint; rerun full setup");
+        flclashService = config.at("flclash_service").get<bool>();
         taskUserSid = sidBytes(config.at("task_user_sid").get<std::string>());
         require(yaml.is_absolute() && claude.is_absolute() && flclash.is_absolute(),
                 "absolute configuration paths required");
@@ -291,34 +310,6 @@ inline bool sameTokenUser(HANDLE token, const std::vector<unsigned char>& expect
         EqualSid(actualUser->User.Sid, reinterpret_cast<PSID>(const_cast<unsigned char*>(expected.data())));
 }
 
-inline bool verifiedSigner(const fs::path& image, const std::array<unsigned char, 32>& expected) {
-    WINTRUST_FILE_INFO file{sizeof(file)};
-    file.pcwszFilePath = image.c_str();
-    WINTRUST_DATA trust{sizeof(trust)};
-    trust.dwUIChoice = WTD_UI_NONE;
-    trust.fdwRevocationChecks = WTD_REVOKE_NONE;
-    trust.dwUnionChoice = WTD_CHOICE_FILE;
-    trust.pFile = &file;
-    trust.dwStateAction = WTD_STATEACTION_VERIFY;
-    trust.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE;
-    GUID policy = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-    const LONG status = WinVerifyTrust(nullptr, &policy, &trust);
-    bool matches = false;
-    if (status == ERROR_SUCCESS) {
-        const auto provider = WTHelperProvDataFromStateData(trust.hWVTStateData);
-        const auto signer = provider ? WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0) : nullptr;
-        unsigned char fingerprint[32]{};
-        DWORD size = sizeof(fingerprint);
-        matches = signer && signer->csCertChain && signer->pasCertChain[0].pCert &&
-            CertGetCertificateContextProperty(signer->pasCertChain[0].pCert,
-                CERT_SHA256_HASH_PROP_ID, fingerprint, &size) && size == expected.size() &&
-            std::equal(expected.begin(), expected.end(), fingerprint);
-    }
-    trust.dwStateAction = WTD_STATEACTION_CLOSE;
-    WinVerifyTrust(nullptr, &policy, &trust);
-    return status == ERROR_SUCCESS && matches;
-}
-
 inline void verifyControllerProcess(const Settings& settings, DWORD owner, HANDLE process) {
     std::wstring image(32768, L'\0');
     DWORD length = static_cast<DWORD>(image.size());
@@ -334,15 +325,20 @@ inline void verifyControllerProcess(const Settings& settings, DWORD owner, HANDL
     ControllerHandle managerToken;
     require(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &managerToken.value),
             "cannot inspect task user");
-    require(sameTokenUser(processToken.value, settings.taskUserSid) &&
-            sameTokenUser(managerToken.value, settings.taskUserSid),
-            "controller belongs to another user");
+    require(sameTokenUser(managerToken.value, settings.taskUserSid), "manager belongs to another user");
     DWORD controllerSession = 0, managerSession = 0;
     require(ProcessIdToSessionId(owner, &controllerSession) &&
-            ProcessIdToSessionId(GetCurrentProcessId(), &managerSession) &&
-            controllerSession == managerSession, "controller belongs to another session");
-    require(verifiedSigner(fs::path(image), settings.flclashSigner),
-            "controller publisher mismatch");
+            ProcessIdToSessionId(GetCurrentProcessId(), &managerSession), "cannot identify controller session");
+    if (settings.flclashService) {
+        static const auto systemSid = sidBytes("S-1-5-18");
+        require(controllerSession == 0 && sameTokenUser(processToken.value, systemSid),
+            "controller is not the enrolled LocalSystem service core");
+    } else {
+        require(controllerSession == managerSession && sameTokenUser(processToken.value, settings.taskUserSid),
+            "controller is not the enrolled interactive core");
+    }
+    require(sha256File(fs::path(image), 128 * 1024 * 1024) == settings.flclashHash,
+        "controller binary changed; rerun full setup to enroll the trusted update");
 }
 
 inline void requirePinnedController(const Settings& settings, DWORD owner, HANDLE process) {

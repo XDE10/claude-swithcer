@@ -20,6 +20,7 @@ param(
     [int]$ControllerPort = 9090,
     [string]$ControllerSecret = '',
     [string]$FlClashConfig = '',
+    [string]$FlClashCorePath = '',
     [switch]$SkipAudit
 )
 $ErrorActionPreference = 'Stop'
@@ -113,8 +114,11 @@ function Resolve-FlClashIdentity([int]$Port) {
     try { $processPath = $process.Path } catch { throw 'Cannot read the FlClash process image path.' }
     if ([string]::IsNullOrWhiteSpace($processPath)) { throw 'Cannot read the FlClash process image path.' }
     $image = Get-Item -LiteralPath $processPath -Force
-    if ($image.PSIsContainer) { throw 'The FlClash process image must be a file.' }
-    for ($item = $image; $null -ne $item; $item = $item.Parent) {
+    if ($image -isnot [IO.FileInfo] -or $image.Length -le 0 -or $image.Length -gt 128MB -or
+        ($image.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The FlClash process image must be a regular file no larger than 128 MiB.'
+    }
+    for ($item = $image.Directory; $null -ne $item; $item = $item.Parent) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw "The FlClash process image path cannot contain a reparse point: $($item.FullName)"
         }
@@ -124,21 +128,31 @@ function Resolve-FlClashIdentity([int]$Port) {
     if ($null -eq $processInfo) { throw 'Cannot inspect the FlClash process owner.' }
     $owner = Invoke-CimMethod -InputObject $processInfo -MethodName GetOwnerSid
     $taskUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $taskUserSid) {
-        throw 'FlClash must run as the account that installs and runs the protected task.'
+    if ($owner.ReturnValue -ne 0) { throw 'Cannot read the FlClash process owner.' }
+    $serviceMode = $process.SessionId -eq 0
+    if ($serviceMode) {
+        $service = Get-CimInstance Win32_Service -Filter "Name = 'FlClashHelperService'"
+        if (-not $service -or $service.StartName -ne 'LocalSystem' -or
+            $service.State -ne 'Running' -or $owner.Sid -ne 'S-1-5-18' -or
+            $service.ProcessId -ne $processInfo.ParentProcessId) {
+            throw 'Cannot verify the registered LocalSystem FlClash helper service.'
+        }
+        if ($service.PathName -notmatch '^\s*(?:"([^"]+\.exe)"|([^"]+?\.exe))(?:\s|$)') {
+            throw 'Cannot resolve the FlClash helper service image.'
+        }
+        $helperPath = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+        $expectedPath = Join-Path ([IO.Path]::GetDirectoryName($helperPath)) 'FlClashCore.exe'
+    } else {
+        if ($owner.Sid -ne $taskUserSid -or $process.SessionId -ne (Get-Process -Id $PID).SessionId) {
+            throw 'Interactive FlClash must run in the same account and session as setup.'
+        }
+        if (-not $FlClashCorePath) {
+            throw 'Specify the trusted interactive FlClashCore.exe with -FlClashCorePath.'
+        }
+        $expectedPath = [IO.Path]::GetFullPath($FlClashCorePath)
     }
-
-    $signature = Get-AuthenticodeSignature -FilePath $image.FullName
-    if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate) {
-        throw 'FlClash must have a valid Authenticode publisher signature.'
-    }
-    $hasher = [Security.Cryptography.SHA256]::Create()
-    try {
-        $signerHash = [BitConverter]::ToString($hasher.ComputeHash($signature.SignerCertificate.RawData)).Replace('-', '').ToLowerInvariant()
-    } finally {
-        $hasher.Dispose()
-    }
-    if ($signerHash.Length -ne 64) { throw 'Cannot identify the FlClash publisher certificate.' }
+    if ($image.FullName -ne $expectedPath) { throw 'The controller image differs from the trusted FlClash core path.' }
+    $digest = (Get-FileHash -LiteralPath $image.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 
     if ((Get-LoopbackListenerOwner $Port) -ne $controllerOwner -or
         (Get-LoopbackListenerOwner 17892) -ne $controllerOwner -or $process.HasExited) {
@@ -146,7 +160,8 @@ function Resolve-FlClashIdentity([int]$Port) {
     }
     return [pscustomobject]@{
         Exe = $image.FullName
-        SignerSha256 = $signerHash
+        Sha256 = $digest
+        ServiceMode = $serviceMode
         UserSid = $taskUserSid
     }
 }
@@ -225,6 +240,20 @@ foreach ($relative in $runtimeFiles) {
     }
 }
 
+# Keep values from the existing ACL-protected configuration during upgrades.
+if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+    Assert-ProtectedRuntimeTree $root -Root
+    $prior = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (!$PSBoundParameters.ContainsKey('FlClashConfig')) { $FlClashConfig = [string]$prior.flclash_config_file }
+    if (!$PSBoundParameters.ContainsKey('ApprovedIp')) { $ApprovedIp = [string]$prior.approved_ip }
+    if (!$PSBoundParameters.ContainsKey('ApprovedNode')) { $ApprovedNode = [string]$prior.approved_node }
+    if (!$PSBoundParameters.ContainsKey('ControllerPort')) { $ControllerPort = [int]$prior.controller_port }
+    if (!$PSBoundParameters.ContainsKey('ControllerSecret')) { $ControllerSecret = [string]$prior.controller_secret }
+    if (!$PSBoundParameters.ContainsKey('FlClashCorePath') -and $prior.PSObject.Properties['flclash_exe']) {
+        $FlClashCorePath = [string]$prior.flclash_exe
+    }
+}
+
 $claude = Resolve-ClaudePackage
 Write-Host "Found Claude Desktop: $($claude.Exe)"
 
@@ -255,7 +284,8 @@ $cfgObj = [ordered]@{
     controller_secret = $ControllerSecret.Trim()
     claude_exe = $claude.Exe
     flclash_exe = $flclash.Exe
-    flclash_signer_sha256 = $flclash.SignerSha256
+    flclash_sha256 = $flclash.Sha256
+    flclash_service = $flclash.ServiceMode
     task_user_sid = $flclash.UserSid
     require_tun = $true
 }
