@@ -288,25 +288,20 @@ static void requireDesktopToken(HANDLE token, HANDLE expected) {
         "Claude desktop token belongs to another account or session");
 }
 
-static void loadDesktopToken(Handle& desktop) {
+static void loadDesktopToken(Handle& shell, Handle& desktop) {
     Handle elevated;
     requireWin32(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &elevated.value), "open manager token failed");
     require(tokenValue<TOKEN_ELEVATION_TYPE>(elevated.value, TokenElevationType) == TokenElevationTypeFull,
         "protected task requires an elevated interactive account with UAC enabled");
-    // The linked-token handle can have an anonymous impersonation level.
-    // The current interactive shell has the primary desktop token we need.
+    // Use the interactive shell as the parent so packaged process creation
+    // uses the desktop token without the cross-token MSIX restrictions.
     const auto window = GetShellWindow();
     DWORD shellPid = 0;
     require(window && GetWindowThreadProcessId(window, &shellPid) && shellPid, "interactive shell unavailable");
-    Handle shell(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shellPid));
+    shell.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_CREATE_PROCESS, FALSE, shellPid);
     requireWin32(shell.value != nullptr, "open interactive shell failed");
-    Handle token;
-    requireWin32(OpenProcessToken(shell.value, TOKEN_QUERY | TOKEN_DUPLICATE, &token.value),
+    requireWin32(OpenProcessToken(shell.value, TOKEN_QUERY | TOKEN_DUPLICATE, &desktop.value),
         "open interactive shell token failed");
-    requireDesktopToken(token.value, elevated.value);
-    constexpr DWORD access = TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_QUERY;
-    requireWin32(DuplicateTokenEx(token.value, access, nullptr, SecurityImpersonation, TokenPrimary,
-        &desktop.value), "duplicate desktop token failed");
     requireDesktopToken(desktop.value, elevated.value);
 }
 
@@ -354,7 +349,7 @@ static void requireClaudeIdentity(HANDLE child, const fs::path& expectedImage) {
         std::wstring_view(family) == L"Claude_pzs8sxrjxfjjc", "Claude alias resolved to another package");
 }
 
-static void startApp(const fs::path& path, const fs::path& alias, HANDLE job, HANDLE desktop) {
+static void startApp(const fs::path& path, const fs::path& alias, HANDLE job, HANDLE shell, HANDLE desktop) {
     if (running(path)) return;
     auto environment = desktopEnvironment(desktop);
     // Enter through the MSIX alias so Windows can activate the executable with its package identity.
@@ -362,14 +357,27 @@ static void startApp(const fs::path& path, const fs::path& alias, HANDLE job, HA
     wchar_t directory[MAX_PATH];
     const auto directoryLength = GetSystemDirectoryW(directory, static_cast<UINT>(std::size(directory)));
     require(directoryLength > 0 && directoryLength < std::size(directory), "cannot resolve the system directory");
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
+    SIZE_T bytes = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+    require(bytes > 0, "cannot size desktop launch attributes");
+    std::vector<unsigned char> storage(bytes);
+    const auto attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+    requireWin32(InitializeProcThreadAttributeList(attributes, 1, 0, &bytes), "cannot initialize desktop launch attributes");
+    struct DeleteAttributes {
+        LPPROC_THREAD_ATTRIBUTE_LIST value;
+        ~DeleteAttributes() { DeleteProcThreadAttributeList(value); }
+    } cleanup{attributes};
+    requireWin32(UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS,
+        &shell, sizeof(shell), nullptr, nullptr), "cannot bind the desktop launch parent");
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
     wchar_t desktopName[] = L"winsta0\\default";
-    startup.lpDesktop = desktopName;
+    startup.StartupInfo.lpDesktop = desktopName;
+    startup.lpAttributeList = attributes;
     PROCESS_INFORMATION process{};
-    requireWin32(CreateProcessAsUserW(desktop, alias.c_str(), command.data(), nullptr, nullptr, FALSE,
-        CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, environment.data(), directory, &startup, &process),
-        "protected app launch failed");
+    requireWin32(CreateProcessW(alias.c_str(), command.data(), nullptr, nullptr, FALSE,
+        CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+        environment.data(), directory, &startup.StartupInfo, &process), "protected app launch failed");
     Handle child(process.hProcess), thread(process.hThread);
     try {
         Handle actual;
@@ -509,8 +517,8 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
     require(scope.call(L"status-lock") == 2 * scope.identities, "persistent lock missing");
     require(!running(settings.claude), "close existing protected app before starting");
 
-    Handle desktop;
-    loadDesktopToken(desktop);
+    Handle shell, desktop;
+    loadDesktopToken(shell, desktop);
     const auto alias = claudeExecutionAlias();
 
     Watchdog watchdog(root, scope);
@@ -537,7 +545,7 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
         require(scope.call(L"status-lock") == 0 &&
             scope.call(L"status") >= 2 * scope.identities, "WFP unlock verification failed");
         require(gate.safe() && watchdog.alive(), "gateway or watchdog not verified before app launch");
-        startApp(settings.claude, alias, job.value, desktop.value);
+        startApp(settings.claude, alias, job.value, shell.value, desktop.value);
         log.write("Claude started");
         auto lastSeen = now();
         auto nextInventory = now();
@@ -546,7 +554,7 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
             if (!gate.fresh()) { gate.stop("verification lease expired"); break; }
             gate.acceptClients();
             if (gate.safe() && WaitForSingleObject(request.value, 0) == WAIT_OBJECT_0) {
-                startApp(settings.claude, alias, job.value, desktop.value);
+                startApp(settings.claude, alias, job.value, shell.value, desktop.value);
                 lastSeen = now();
                 log.write("Claude requested");
             }
@@ -603,8 +611,8 @@ int wmain(int argc, wchar_t** argv) {
         const Settings settings(root);
         if (mode == L"--audit") {
             verifyNoLegacyTasks();
-            Handle desktop;
-            loadDesktopToken(desktop);
+            Handle shell, desktop;
+            loadDesktopToken(shell, desktop);
             (void)claudeExecutionAlias();
             verifyController(settings);
             verifyEgress(settings);
