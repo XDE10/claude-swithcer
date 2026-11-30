@@ -57,6 +57,19 @@ def test_manager_validates_filtered_token_before_unlock_and_child_before_resume(
     assert "TerminateProcess(child.value, 1)" in launch
 
 
+def test_manager_requires_expected_package_sid_before_unlock():
+    guard = (ROOT / "native/guard.hpp").read_text(encoding="utf-8")
+    source = (ROOT / "native/session.cpp").read_text(encoding="utf-8")
+    session = source[source.index("static int session("):source.index("int wmain(")]
+    assert "DeriveAppContainerSidFromAppContainerName" in guard
+    assert 'L"Claude_pzs8sxrjxfjjc"' in guard
+    assert "EqualSid(expectedPackage.value, actual)" in guard
+    assert 'require(packageIdentities == 1, "Claude package SID missing or duplicated")' in guard
+    assert "executables.push_back(utf8Path(line.substr(2)))" in guard
+    assert session.index("const Scope scope(root)") < session.index('scope.call(L"status-lock")')
+    assert session.index("const Scope scope(root)") < session.index('scope.call(L"unlock")')
+
+
 def test_bilingual_readme_and_agents_guide_exist():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     legacy_zh = (ROOT / "README.zh-CN.md").read_text(encoding="utf-8")

@@ -52,6 +52,31 @@ function Read-Rows([string]$Path) {
     if ($rows.Count -lt 1 -or $rows.Count -gt 512){throw "Invalid WFP identity count: $Path"}
     return ,$rows
 }
+function Resolve-AppContainerSid([string]$PackageFamilyName) {
+    if ([string]::IsNullOrWhiteSpace($PackageFamilyName)){throw 'Package family name is required'}
+    if(-not ('AISLite.PackageIdentityNative' -as [type])){
+        Add-Type -Namespace AISLite -Name PackageIdentityNative -MemberDefinition @'
+[DllImport("userenv.dll", CharSet = CharSet.Unicode)]
+public static extern int DeriveAppContainerSidFromAppContainerName(string name, out IntPtr sid);
+[DllImport("advapi32.dll")]
+public static extern IntPtr FreeSid(IntPtr sid);
+'@
+    }
+    $nativeSid=[IntPtr]::Zero
+    $result=[AISLite.PackageIdentityNative]::DeriveAppContainerSidFromAppContainerName($PackageFamilyName,[ref]$nativeSid)
+    if($result -ne 0 -or $nativeSid -eq [IntPtr]::Zero){
+        throw "Cannot derive the package SID for $PackageFamilyName (HRESULT 0x$($result.ToString('x8')))"
+    }
+    try{return ([Security.Principal.SecurityIdentifier]::new($nativeSid)).Value}
+    finally{[void][AISLite.PackageIdentityNative]::FreeSid($nativeSid)}
+}
+function Assert-ManifestPackageSid([string]$Path,[string]$ExpectedSid) {
+    $expected=[Security.Principal.SecurityIdentifier]::new($ExpectedSid)
+    $sidRows=@((Read-Rows $Path) | Where-Object {$_.StartsWith('s'+[char]9)} | ForEach-Object {$_.Substring(2)})
+    if($sidRows.Count -ne 1){throw "WFP manifest must contain exactly one Claude package SID: $Path"}
+    $actual=[Security.Principal.SecurityIdentifier]::new($sidRows[0])
+    if(!$actual.Equals($expected)){throw "WFP manifest contains the wrong Claude package SID: $Path"}
+}
 function Write-Changed([string]$Path,[string]$Value) {
     $current=if (Test-Path -LiteralPath $Path){[IO.File]::ReadAllText($Path)}else{''}
     if ($current.TrimStart([char]0xfeff).Replace([string][char]13,'') -eq $Value.Replace([string][char]13,'')){return $false}
@@ -75,15 +100,18 @@ function Exes([string]$Path) {
     if ($items.Count -lt 1 -or $items.Count -gt 450){throw "Unexpected EXE count under: $Path"}
     return @($items | ForEach-Object {$_.FullName})
 }
-function Manifest([string]$Path,[string[]]$Discovered){
+function Manifest([string]$Path,[string[]]$Discovered,[string]$PackageSid){
+    try{$canonicalSid=[Security.Principal.SecurityIdentifier]::new($PackageSid).Value}
+    catch{throw 'Expected Claude package SID is invalid'}
     $rows=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     foreach($entry in (Read-Rows $Path)){
-        if($entry.StartsWith('s'+[char]9)){[void]$rows.Add($entry)}
-        elseif([IO.Path]::IsPathRooted($entry.Substring(2)) -and (Test-Path -LiteralPath $entry.Substring(2) -PathType Leaf)){
+        if($entry.StartsWith('p'+[char]9) -and [IO.Path]::IsPathRooted($entry.Substring(2)) -and
+           (Test-Path -LiteralPath $entry.Substring(2) -PathType Leaf)){
             [void]$rows.Add($entry)
         }
     }
     foreach($exe in $Discovered){File $exe;[void]$rows.Add(('p'+[char]9+$exe))}
+    [void]$rows.Add(('s'+[char]9+$canonicalSid))
     $result=@($rows | Sort-Object)
     if($result.Count -lt 1 -or $result.Count -gt 512){throw "Invalid new manifest size: $Path"}
     $value=($result -join [Environment]::NewLine)+[Environment]::NewLine
@@ -99,6 +127,7 @@ try {
     $config=Join-Path $root 'private\config.json'
     File $config
     $settings=Get-Content -LiteralPath $config -Encoding UTF8 -Raw | ConvertFrom-Json
+    $packageSid=Resolve-AppContainerSid 'Claude_pzs8sxrjxfjjc'
     $nativeExe=Join-Path $root 'bin\AISLiteNative.exe'
     $activeNative=@(Get-Process AISLiteNative -ErrorAction SilentlyContinue)
     if($activeNative.Count -gt 0) {
@@ -110,6 +139,7 @@ try {
                 throw 'Unexpected AISLiteNative process; refusing unsynchronized launch'
             }
         }
+        Assert-ManifestPackageSid $scope.manifest $packageSid
         # Never rewrite WFP identities while the active native session has them unlocked.
         $report.status='ACTIVE_SESSION_UNCHANGED'
     } else {
@@ -136,7 +166,7 @@ try {
         }
         $report.claude=$claudeExe
         $backup=Join-Path $root "backups\auto-update\$stamp"
-        $plan=Manifest $scope.manifest (Exes $claudeRoot)
+        $plan=Manifest $scope.manifest (Exes $claudeRoot) $packageSid
         if([string]$settings.claude_exe -ne $claudeExe -or $settings.PSObject.Properties['kiro_exe'] -or
            [IO.File]::ReadAllText($scope.manifest) -ne $plan.text){
             New-Item -ItemType Directory -Path $backup -Force | Out-Null
