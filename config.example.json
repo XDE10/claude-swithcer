@@ -6,6 +6,10 @@
   "approved_node": "REPLACE_WITH_APPROVED_NODE",
   "controller_secret": "REPLACE_WITH_PRIVATE_SECRET",
   "claude_exe": "",
+  "flclash_exe": "REPLACE_WITH_RUNNING_FLCLASH_EXE_PATH",
+  "flclash_sha256": "REPLACE_WITH_FLCLASH_CORE_SHA256",
+  "flclash_service": true,
+  "task_user_sid": "REPLACE_WITH_PROTECTED_TASK_USER_SID",
   "require_tun": true,
   "flclash_config_file": "REPLACE_WITH_EFFECTIVE_FLCLASH_YAML_PATH"
 }

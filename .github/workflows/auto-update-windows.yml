@@ -37,6 +37,15 @@ jobs:
         shell: powershell
         run: |
           & ./tests/Test-ProtectedRuntime.ps1
+      - name: Verify service and interactive FlClash enrollment
+        shell: powershell
+        run: |
+          & ./tests/Test-FlClashIdentity.ps1
+      - name: Verify authenticated HTTP through a LocalSystem controller fixture
+        if: runner.environment == 'github-hosted'
+        shell: powershell
+        run: |
+          & ./tests/Test-ControllerConnection.ps1
       - name: Run source contract tests
         shell: pwsh
         run: |
