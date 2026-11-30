@@ -5,10 +5,35 @@ function Get-ProtectedRuntimeRoot {
     $programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
     if (-not $programFiles) { throw 'Windows Program Files directory is unavailable.' }
     $parent = Get-Item -LiteralPath $programFiles -Force
-    if (-not $parent.PSIsContainer -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw 'Program Files must be a local, non-reparse directory.'
+    for ($ancestor = $parent; $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+        if ($ancestor -isnot [IO.DirectoryInfo] -or ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Protected runtime ancestor must be a regular directory: $($ancestor.FullName)"
+        }
+        Assert-ProtectedAncestorAcl (Get-Acl -LiteralPath $ancestor.FullName) $ancestor.FullName
     }
     return (Join-Path $parent.FullName 'AI Switcher Lite')
+}
+
+function Assert-ProtectedAncestorAcl([Security.AccessControl.DirectorySecurity]$Acl, [string]$Path) {
+    $sidType = [Security.Principal.SecurityIdentifier]
+    $trusted = @(
+        'S-1-5-18',
+        'S-1-5-32-544',
+        'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+    )
+    if ($Acl.GetOwner($sidType).Value -notin $trusted) {
+        throw "Protected runtime ancestor has an untrusted owner: $Path"
+    }
+    # DELETE, DELETE_CHILD, WRITE_DAC, WRITE_OWNER, WRITE_ATTRIBUTES,
+    # GENERIC_ALL and GENERIC_WRITE can replace or change existing ancestors.
+    $replacementRights = 0x500D0140
+    foreach ($rule in $Acl.GetAccessRules($true, $true, $sidType)) {
+        if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $trusted -and
+            -not ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+            ([int]$rule.FileSystemRights -band $replacementRights)) {
+            throw "Protected runtime ancestor grants replacement rights: $Path"
+        }
+    }
 }
 
 function Assert-ProtectedRuntimeItem([IO.FileSystemInfo]$Item, [switch]$Root) {
