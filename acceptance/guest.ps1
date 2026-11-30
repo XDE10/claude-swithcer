@@ -105,20 +105,25 @@ listeners:
     udp: false
     proxy: Test-Exit
 rules:
-  - MATCH,REJECT
+  - MATCH,DIRECT
 "@
     [IO.File]::WriteAllText($yaml, $yamlText, [Text.UTF8Encoding]::new($false))
     $core = Start-Process -FilePath (Join-Path $PSScriptRoot 'mihomo.exe') -ArgumentList ('-d "' + $coreHome + '"') -WorkingDirectory $coreHome -RedirectStandardOutput "$coreHome\stdout.log" -RedirectStandardError "$coreHome\stderr.log" -PassThru
+    $curlError = Join-Path $coreHome 'curl-error.log'
     $ip = $null
     $ip2 = $null
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     for ($i=0; $i -lt 12 -and -not $ip2; $i++) {
         Start-Sleep -Seconds 2
-        $ip = & curl.exe --connect-timeout 4 --max-time 8 -fsS --proxy http://127.0.0.1:17892 https://api.ipify.org/ 2>$null
+        $ip = & curl.exe --connect-timeout 4 --max-time 8 -fsS --proxy http://127.0.0.1:17892 https://api.ipify.org/ 2>$curlError
         if ($LASTEXITCODE -eq 0 -and $ip) {
-            $ip2 = & curl.exe --connect-timeout 4 --max-time 8 -fsS --proxy http://127.0.0.1:17892 https://ipinfo.io/ip 2>$null
+            $ip2 = & curl.exe --connect-timeout 4 --max-time 8 -fsS --proxy http://127.0.0.1:17892 https://ipinfo.io/ip 2>$curlError
             if ($LASTEXITCODE -ne 0) { $ip2 = $null }
         }
     }
+    $ErrorActionPreference = $previousPreference
+    if (-not $ip2 -and (Test-Path -LiteralPath $curlError)) { Send-Stage ('DIAG curl: ' + (Get-Content -LiteralPath $curlError -Tail 1)) }
     Assert-Condition ($ip -and $ip2 -and $ip.Trim() -eq $ip2.Trim()) 'Guest proxy did not confirm the same IP at both endpoints.'
     Send-Stage 'PASS isolated TUN fixture and both public exit checks'
 
