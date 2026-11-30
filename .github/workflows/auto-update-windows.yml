@@ -17,7 +17,8 @@ jobs:
             'windows/Wfp-Control.ps1',
             'windows/Setup-ClaudeGuard.ps1',
             'windows/Build-Native.ps1',
-            'windows/Verify-NativeTasks.ps1'
+            'windows/Verify-NativeTasks.ps1',
+            'windows/Protected-Runtime.ps1'
           )) {
             $tokens = $null
             $parseErrors = $null
@@ -32,6 +33,10 @@ jobs:
         shell: powershell
         run: |
           & ./tests/Test-AutoReconcile-Functions.ps1
+      - name: Exercise protected runtime ACL checks
+        shell: powershell
+        run: |
+          & ./tests/Test-ProtectedRuntime.ps1
       - name: Run source contract tests
         shell: pwsh
         run: |

@@ -4,6 +4,8 @@
 param([Parameter(Mandatory=$true)][ValidateSet('Claude')][string]$Client)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
+# Task Scheduler can supply user environment variables. Load only inbox modules.
+$env:PSModulePath = [IO.Path]::Combine([Environment]::SystemDirectory, 'WindowsPowerShell\v1.0\Modules')
 $root=Split-Path -Parent $PSScriptRoot
 $dir=Join-Path $root 'reports\auto-update'
 $stamp=Get-Date -Format 'yyyyMMdd-HHmmss-fff'
@@ -160,7 +162,7 @@ try {
     }
     # Keep the startup mutex until the native process has actually been created.
     # Otherwise simultaneous task invocations can race with WFP edits.
-    $launched=Start-Process -FilePath $nativeExe -ArgumentList $Client -WindowStyle Hidden -PassThru -ErrorAction Stop
+    $launched=Start-Process -FilePath $nativeExe -ArgumentList $Client -WorkingDirectory $root -WindowStyle Hidden -PassThru -ErrorAction Stop
     if($null -eq $launched -or $launched.Id -le 0){throw 'Native manager process creation failed'}
     $report.nativePid=$launched.Id
 } catch {

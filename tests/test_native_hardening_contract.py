@@ -31,16 +31,30 @@ def test_build_script_builds_native_binaries_and_logs():
     assert "Start-Transcript" in source
 
 
-def test_task_verifier_checks_native_host_and_handles_comhandler():
+def test_task_verifier_checks_exact_installed_action_and_principal():
     source = (ROOT / "windows/Verify-NativeTasks.ps1").read_text(encoding="utf-8-sig")
-    assert r"Lite-Hidden-TaskHost\.vbs" in source
-    assert r"bin\AISLiteNative.exe" in source
+    assert "Assert-ProtectedRuntimeTree $root -Root" in source
+    assert "$actions.Count -eq 1" in source
+    assert "$action.Execute -eq $wscript" in source
+    assert "$action.Arguments -eq $expectedArguments" in source
+    assert "$action.WorkingDirectory -eq $root" in source
+    assert "$taskSid.Value -eq $accountSid" in source
     assert "projectScopedLegacyManagers" in source
     assert "verifierProcessId = $PID" in source
-    assert "$_.ProcessId -ne $PID" in source
-    assert "PSObject.Properties[$propertyName]" in source
-    assert "Get-ScheduledTaskActionText -Action $_" in source
-    assert "$_.Arguments" not in source
+
+
+def test_manager_validates_filtered_token_before_unlock_and_child_before_resume():
+    source = (ROOT / "native/session.cpp").read_text(encoding="utf-8")
+    session = source[source.index("static int session("):source.index("int wmain(")]
+    launch = source[source.index("static void startApp("):source.index("static void verifyLegacyInChild(")]
+    assert session.index("loadDesktopToken(desktop)") < session.index('scope.call(L"unlock")')
+    assert "TokenLinkedToken" in source and "TokenElevationTypeLimited" in source
+    assert "SECURITY_MANDATORY_HIGH_RID" in source
+    assert "CreateProcessW(" not in launch
+    assert "CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT" in launch
+    assert launch.index("requireDesktopToken(actual.value, desktop)") < launch.index("AssignProcessToJobObject")
+    assert launch.index("AssignProcessToJobObject") < launch.index("ResumeThread")
+    assert "TerminateProcess(child.value, 1)" in launch
 
 
 def test_bilingual_readme_and_agents_guide_exist():
