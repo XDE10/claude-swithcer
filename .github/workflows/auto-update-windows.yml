@@ -37,6 +37,46 @@ jobs:
         shell: powershell
         run: |
           & ./tests/Test-ProtectedRuntime.ps1
+      - name: Build and verify live package SID filters
+        if: runner.environment == 'github-hosted'
+        shell: powershell
+        run: |
+          & ./windows/Build-Native.ps1 -Install -BuildWfpGuard
+          if ($LASTEXITCODE) { throw 'Native build failed.' }
+          $helper = (Resolve-Path 'bin/wfp_guard.exe').Path
+          function Invoke-Guard {
+            $json = & $helper @args
+            if ($LASTEXITCODE) { throw 'WFP helper failed.' }
+            $json | ConvertFrom-Json
+          }
+          if ((Invoke-Guard status).filters -ne 0 -or (Invoke-Guard status-lock).filters -ne 0) {
+            throw 'The disposable runner already has filters for this provider.'
+          }
+          $tokens=$null
+          $errors=$null
+          $script = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'windows/Auto-Reconcile.ps1').Path, [ref]$tokens, [ref]$errors)
+          if ($errors) { throw 'Cannot load the app identity resolver.' }
+          $resolver = $script.Find({ param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+              $node.Name -eq 'Resolve-AppContainerSid'
+          }, $false)
+          . ([scriptblock]::Create($resolver.Extent.Text))
+          $sid = Resolve-AppContainerSid 'Claude_pzs8sxrjxfjjc'
+          $manifest = Join-Path $env:RUNNER_TEMP 'aislite-package-only.txt'
+          [IO.File]::WriteAllText($manifest, "s$([char]9)$sid")
+          try {
+            if ((Invoke-Guard lock $manifest 17891).filters -ne 2 -or
+                (Invoke-Guard status-lock).filters -ne 2 -or
+                (Invoke-Guard install $manifest 17891).filters -ne 4 -or
+                (Invoke-Guard status).filters -ne 4) {
+              throw 'WFP did not register the expected package-only lock and base filters.'
+            }
+            Write-Host 'Verified two package-only lock filters and four package-only base filters.'
+          } finally {
+            Invoke-Guard remove | Out-Null
+            Invoke-Guard unlock | Out-Null
+          }
       - name: Run source contract tests
         shell: pwsh
         run: |
