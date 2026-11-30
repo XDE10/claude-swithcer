@@ -152,7 +152,11 @@ rules:
     Assert-Condition ($LASTEXITCODE -eq 0) 'Scheduled launch request failed.'
     $deadline = [DateTime]::UtcNow.AddSeconds(70)
     do {
-        $app = Get-Process -Name Claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $image } | Select-Object -First 1
+        $managerLog = Join-Path $runtime 'logs\native-lite.log'
+        if ((Test-Path -LiteralPath $managerLog) -and
+            (Select-String -LiteralPath $managerLog -Pattern ' Claude started$' -Quiet)) {
+            $app = Get-Process -Name Claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $image } | Select-Object -First 1
+        }
         if (-not $app) { Start-Sleep -Milliseconds 400 }
     } until ($app -or [DateTime]::UtcNow -gt $deadline)
     Assert-Condition ($null -ne $app) 'The protected task never started the real Claude package.'
