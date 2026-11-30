@@ -217,6 +217,11 @@ Invoke-RuntimeMaintenance {
         # Copy file data into new protected files without importing source ACLs.
         [IO.File]::WriteAllBytes((Join-Path $root $relative), [IO.File]::ReadAllBytes((Join-Path $sourceRoot $relative)))
     }
+    $launcherAcl = Get-Acl -LiteralPath $nativeExe
+    $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+    $launcherAcl.SetAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users, 'ReadAndExecute', 'Allow'))
+    Set-Acl -LiteralPath $nativeExe -AclObject $launcherAcl
+
     [IO.File]::WriteAllText($configPath, (($cfgObj | ConvertTo-Json -Depth 6) + [Environment]::NewLine), [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($manifestPath, (($rows -join [Environment]::NewLine) + [Environment]::NewLine), [Text.UTF8Encoding]::new($false))
     Assert-InstalledRuntime

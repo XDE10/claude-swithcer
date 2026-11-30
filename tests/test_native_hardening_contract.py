@@ -46,7 +46,7 @@ def test_task_verifier_checks_exact_installed_action_and_principal():
 def test_manager_validates_filtered_token_before_unlock_and_child_before_resume():
     source = (ROOT / "native/session.cpp").read_text(encoding="utf-8")
     session = source[source.index("static int session("):source.index("int wmain(")]
-    launch = source[source.index("static void startApp("):source.index("static void verifyLegacyInChild(")]
+    launch = source[source.index("static void runClaudeLauncher("):source.index("static void startApp(")]
     assert session.index("loadDesktopToken(shell, desktop)") < session.index('scope.call(L"unlock")')
     assert "GetShellWindow()" in source and "TokenElevationTypeLimited" in source
     assert "TokenLinkedToken" not in source
@@ -54,7 +54,9 @@ def test_manager_validates_filtered_token_before_unlock_and_child_before_resume(
     assert "SECURITY_MANDATORY_HIGH_RID" in source
     assert "WinBuiltinAdministratorsSid" in source and "TokenPrivileges" in source
     assert "packagedChild && type == TokenElevationTypeDefault" in source
-    assert launch.index("PROC_THREAD_ATTRIBUTE_PARENT_PROCESS") < launch.index("CreateProcessW(alias.c_str()")
+    assert launch.index("launcher parent is not elevated") < launch.index("CreateProcessW(nullptr, command.data()")
+    assert "CreateProcessAsUserW(desktop, executable.c_str()" in source
+    assert "PROC_THREAD_ATTRIBUTE_HANDLE_LIST" in source
     assert "GetPackageFamilyName(child" in source
     assert "Microsoft/WindowsApps/claude-desktop.exe" in source
     assert "CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT" in launch

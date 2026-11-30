@@ -31,6 +31,12 @@ function Assert-ProtectedRuntimeItem([IO.FileSystemInfo]$Item, [switch]$Root) {
     }
     $inheritance = if ($Item.PSIsContainer) { 'ContainerInherit, ObjectInherit' } else { 'None' }
     foreach ($rule in $rules) {
+        if (-not $Item.PSIsContainer -and $Item.Name -eq 'AISLiteNative.exe' -and $Item.Directory.Name -eq 'bin' -and
+            $rule.IdentityReference.Value -eq 'S-1-5-32-545' -and $rule.AccessControlType -eq 'Allow' -and
+            $rule.FileSystemRights -eq ([Security.AccessControl.FileSystemRights]::ReadAndExecute -bor
+                [Security.AccessControl.FileSystemRights]::Synchronize) -and -not $rule.IsInherited) {
+            continue
+        }
         $sid = $rule.IdentityReference.Value
         if (-not $expected.ContainsKey($sid) -or $rule.AccessControlType -ne 'Allow' -or
             $rule.FileSystemRights -ne $expected[$sid] -or
