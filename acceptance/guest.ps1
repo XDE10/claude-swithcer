@@ -64,6 +64,13 @@ public static class AcceptanceProcess {
     $image = Join-Path $claude.InstallLocation 'app\claude.exe'
     Assert-Condition (Test-Path -LiteralPath $image -PathType Leaf) 'Expected Claude package executable is absent.'
     Send-Stage ('PASS Claude package ' + $claude.Version)
+    $manifest = Get-AppxPackageManifest -Package $claude.PackageFullName
+    $application = $manifest.SelectSingleNode('//*[local-name()="Application" and @Id="Claude"]')
+    $aliasEntry = $application.SelectSingleNode('.//*[local-name()="ExecutionAlias" and @Alias="claude-desktop.exe"]')
+    $imageAcl = (Get-Acl -LiteralPath $image).Sddl
+    Assert-Condition ($aliasEntry -and $imageAcl.Contains('WIN://SYSAPPID') -and $imageAcl.Contains($claude.PackageFamilyName)) 'MSIX alias or package-identity execute rule differs from the diagnosed package.'
+    Send-Stage 'PASS official MSIX advertises the execution alias and gates image execution by package identity'
+
 
     $coreHome = Join-Path $PSScriptRoot 'mihomo'
     New-Item -ItemType Directory -Path $coreHome -Force | Out-Null
@@ -141,6 +148,33 @@ rules:
     Assert-Condition ($lockCount -gt 0) 'Installed WFP emergency lock is missing.'
     Send-Stage ("PASS elevated task installed with protected action and ACL, active lock filters=$lockCount")
 
+    # Vary only the image path in the same API and desktop context.
+    $managerImage = Join-Path $stage 'bin\AISLiteNative.exe'
+    $aliasBuild = Join-Path $PSScriptRoot 'AISLiteAliasBuild.exe'
+    Copy-Item -LiteralPath $managerImage -Destination $aliasBuild
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AISLiteDirectControl.exe') -Destination $managerImage -Force
+    & $setup -ApprovedIp $ip.Trim() -ApprovedNode Test-Exit -ControllerSecret $token -FlClashConfig $yaml
+    Assert-Condition ($LASTEXITCODE -eq 0) 'Direct-path control setup failed.'
+    & (Join-Path $stage 'Open-Claude.cmd')
+    Assert-Condition ($LASTEXITCODE -eq 0) 'Direct-path control task request failed.'
+    $managerLog = "$runtime\logs\native-lite.log"
+    $deadline = [DateTime]::UtcNow.AddSeconds(65)
+    $failedAndLocked = $false
+    do {
+        if (Test-Path -LiteralPath $managerLog) {
+            $tail = (Get-Content -LiteralPath $managerLog -Tail 5) -join ' | '
+            $failedAndLocked = $tail.Contains('protected app launch failed (5)') -and
+                $tail.Contains('WFP locked; session ended') -and
+                -not (Get-Process -Name AISLiteNative,AISLiteWatchdog -ErrorAction SilentlyContinue)
+        }
+        if (-not $failedAndLocked) { Start-Sleep -Milliseconds 750 }
+    } until ($failedAndLocked -or [DateTime]::UtcNow -gt $deadline)
+    Assert-Condition ($failedAndLocked -and (Get-LockCount) -eq $lockCount) 'Same-API direct-path control did not reproduce error 5 and relock.'
+    Send-Stage 'PASS direct image failed with error 5 under identical API, token and working directory'
+
+    Copy-Item -LiteralPath $aliasBuild -Destination $managerImage -Force
+    & $setup -ApprovedIp $ip.Trim() -ApprovedNode Test-Exit -ControllerSecret $token -FlClashConfig $yaml
+    Assert-Condition ($LASTEXITCODE -eq 0) 'MSIX alias setup failed.'
     & (Join-Path $stage 'Open-Claude.cmd')
     Assert-Condition ($LASTEXITCODE -eq 0) 'Scheduled launch request failed.'
     $deadline = [DateTime]::UtcNow.AddSeconds(70)
