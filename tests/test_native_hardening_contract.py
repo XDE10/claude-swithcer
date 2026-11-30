@@ -31,26 +31,42 @@ def test_build_script_builds_native_binaries_and_logs():
     assert "Start-Transcript" in source
 
 
-def test_task_verifier_checks_protected_native_host_and_action_shape():
+def test_task_verifier_checks_exact_installed_action_and_principal():
     source = (ROOT / "windows/Verify-NativeTasks.ps1").read_text(encoding="utf-8-sig")
-    assert r"windows\Lite-Hidden-TaskHost.vbs" in source
-    assert r"bin\AISLiteNative.exe" in source
+    assert "Assert-ProtectedRuntimeTree $root -Root" in source
+    assert "$actions.Count -eq 1" in source
+    assert "$action.Execute -eq $wscript" in source
+    assert "$action.Arguments -eq $expectedArguments" in source
+    assert "$action.WorkingDirectory -eq $root" in source
+    assert "$taskSid.Value -eq $accountSid" in source
     assert "projectScopedLegacyManagers" in source
     assert "verifierProcessId = $PID" in source
-    assert "$_.ProcessId -ne $PID" in source
-    assert "PSObject.Properties['Execute']" in source
-    assert "PSObject.Properties['Arguments']" in source
-    assert "Assert-ProtectedRuntime" in source
-    assert "Assert-ProtectedTaskSecurity" in source
-    assert "$_.Arguments" not in source
+
+
+def test_manager_validates_filtered_token_before_unlock_and_child_before_resume():
+    source = (ROOT / "native/session.cpp").read_text(encoding="utf-8")
+    session = source[source.index("static int session("):source.index("int wmain(")]
+    launch = source[source.index("static void startApp("):source.index("static void verifyLegacyInChild(")]
+    assert session.index("loadDesktopToken(desktop)") < session.index('scope.call(L"unlock")')
+    assert "TokenLinkedToken" in source and "TokenElevationTypeLimited" in source
+    assert "SECURITY_MANDATORY_HIGH_RID" in source
+    assert "CreateProcessW(" not in launch
+    assert "CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT" in launch
+    assert launch.index("requireDesktopToken(actual.value, desktop)") < launch.index("AssignProcessToJobObject")
+    assert launch.index("AssignProcessToJobObject") < launch.index("ResumeThread")
+    assert "TerminateProcess(child.value, 1)" in launch
 
 
 def test_bilingual_readme_and_agents_guide_exist():
-    en = (ROOT / "README.md").read_text(encoding="utf-8")
-    zh = (ROOT / "README.zh-CN.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    legacy_zh = (ROOT / "README.zh-CN.md").read_text(encoding="utf-8")
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    assert "README.zh-CN.md" in en
-    assert "README.md" in zh
+    assert "[English](#ai-switcher-lite)" in readme
+    assert "[简体中文](#ai-switcher-lite中文)" in readme
+    en, zh = readme.split("# AI Switcher Lite（中文）", 1)
+    for command in ("Build-Native.ps1", "Setup-ClaudeGuard.ps1", "Open-Claude.cmd"):
+        assert command in en and command in zh
+    assert "README.md#ai-switcher-lite中文" in legacy_zh
     assert "Setup-ClaudeGuard.ps1" in agents
     assert "AI_Switcher_Lite_FlClashOnly" not in en
     assert "AI_Switcher_Lite_FlClashOnly" not in zh

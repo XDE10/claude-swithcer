@@ -8,8 +8,7 @@ Read this file before making changes or deploying on a user's Windows machine.
 
 ## 1. Non-Negotiable Security & Runtime Invariants
 
-1. **Never bypass WFP or launch Claude directly.** Claude Desktop must only be launched through the elevated scheduled task `\AISLite-Protected-Claude` → `windows/Lite-Hidden-TaskHost.vbs` → `windows/Auto-Reconcile.ps1` → `bin/AISLiteNative.exe`.
-   The task-reached copies of that complete chain must remain under administrator-owned `%ProgramFiles%\AISLite`; never repoint the task into the source/build checkout.
+1. **Never bypass WFP or launch Claude directly.** Claude Desktop must only be launched through the elevated scheduled task `\AISLite-Protected-Claude` → `windows/Lite-Hidden-TaskHost.vbs` → `windows/Auto-Reconcile.ps1` → `bin/AISLiteNative.exe`. Install that chain under the ACL-protected `Program Files\AI Switcher Lite` runtime. Start Claude only with the interactive account’s filtered medium-integrity token and assign it to the Job Object before resuming its thread.
 2. **Preserve fail-closed ordering in `native/`:**
    - `native/session.cpp` MUST transition the watchdog to `WATCH_ACTIVE` **before** calling `scope.call(L"unlock")`.
    - `native/watchdog.c` MUST use the short `8000u` ms stale-heartbeat deadline outside `WATCH_STARTUP`, and MUST call `lockScope(&state->scope)` **before** `TerminateProcess(parent, 3)`.
@@ -27,12 +26,13 @@ Read this file before making changes or deploying on a user's Windows machine.
 | `native/session.cpp`, `policy.hpp`, `guard.hpp`, `json.hpp` | Yes | Native C++20 loopback gateway (`127.0.0.1:17891` → `17892`) & session manager |
 | `native/watchdog.c`, `watchdog.h` | Yes | 4 KB CRT-free independent watchdog (`AISLiteWatchdog.exe`) |
 | `native/wfp_guard.cpp` | Yes | WFP kernel filter helper source (`wfp_guard.exe`) |
-| `windows/Setup-ClaudeGuard.ps1` | Yes | Protected runtime deployment & task setup (Administrator; battery-friendly) |
+| `windows/Setup-ClaudeGuard.ps1` | Yes | Installs the protected runtime and scheduled task (Administrator; battery-friendly) |
+| `windows/Protected-Runtime.ps1` | Yes | Program Files runtime discovery and ACL verification |
 | `windows/Build-Native.ps1` | Yes | MinGW-w64 build script (`-Install`, `-BuildWfpGuard`, `-RunAudit`) |
 | `windows/Auto-Reconcile.ps1` | Yes | One-shot startup preflight: discovers Store Claude updates, refreshes manifest, verifies WFP lock |
 | `windows/Lite-Hidden-TaskHost.vbs` | Yes | Hidden scheduled-task entrypoint calling `Auto-Reconcile.ps1` |
 | `windows/Wfp-Control.ps1` | Yes | Manual WFP `Inspect` / `Lock` / `Open` tool |
-| `windows/Verify-NativeTasks.ps1` | Yes | Checks protected runtime/task ACLs, registration, and absence of legacy resident scripts |
+| `windows/Verify-NativeTasks.ps1` | Yes | Checks scheduled task registration and absence of legacy resident scripts |
 | `tests/` | Yes | Source contracts (`pytest`), PowerShell parser/manifest tests, Windows watchdog test |
 | `bin/*.exe` | **No** | Local compiled binaries (`AISLiteNative.exe`, `AISLiteWatchdog.exe`, `wfp_guard.exe`) |
 | `private/config.json`, `private/claude-manifest.txt` | **No** | Machine-local configuration & WFP identity manifest |
@@ -73,11 +73,10 @@ Follow these exact steps when a user asks you to deploy this project from scratc
      ```powershell
      .\windows\Setup-ClaudeGuard.ps1 -ApprovedIp "<EXIT_IPV4>" -ApprovedNode "AIS-Approved-IP" -ControllerSecret "<SECRET>"
      ```
-   - Note: After rebuilding, use `.\windows\Setup-ClaudeGuard.ps1 -UpdateTaskOnly` to redeploy the protected runtime without changing configuration.
+   - Run full setup to migrate an older checkout-based task after the protected session has finished. Use `-UpdateTaskOnly` only to re-register an existing protected Program Files installation.
 5. **Verify before finishing:**
-   - `& "$env:ProgramFiles\AISLite\bin\AISLiteNative.exe" --audit` → must print `NATIVE_PREFLIGHT_OK` (exit code 0).
-   - `.\windows\Wfp-Control.ps1 -Mode Inspect -Root "$env:ProgramFiles\AISLite"` → `locked: True`.
-   - `.\windows\Verify-NativeTasks.ps1` → must report protected runtime/task ACLs and `pass: true`.
+   - Run `bin\AISLiteNative.exe --audit` from the installed runtime in an Administrator PowerShell. It must print `NATIVE_PREFLIGHT_OK` (exit code 0).
+   - `.\windows\Wfp-Control.ps1 -Mode Inspect` → `locked: True`.
    - `python -m pytest -q` and `.\tests\Test-AutoReconcile-Functions.ps1` → all pass.
    - `git status` → confirm `private/`, `bin/*.exe`, and `logs/` are **not** staged or untracked.
 
@@ -91,4 +90,4 @@ Follow these exact steps when a user asks you to deploy this project from scratc
 | `first exit IP mismatch` / `second exit IP mismatch` | Outbound node on `127.0.0.1:17892` returned a different IP than `private/config.json`'s `approved_ip`. Verify the concrete node or update `approved_ip`. |
 | `node is not an approved concrete outbound` | Listener `proxy` points to a group (`Selector`/`URLTest`/`Fallback`) or `DIRECT`. Point it to a concrete node. |
 | `FlClash TUN or DNS policy changed` | FlClash is not in `rule` mode, IPv6 is on, TUN/auto-route is off, or `dns-hijack` lacks `any:53`. |
-| Task stays `Queued` when clicking launcher | Scheduled task has `DisallowStartIfOnBatteries = True` while on laptop battery. Re-run `.\windows\Setup-ClaudeGuard.ps1 -UpdateTaskOnly` as Administrator. |
+| Task stays `Queued` when clicking launcher | Scheduled task has `DisallowStartIfOnBatteries = True` while on laptop battery. Re-run `.\windows\Setup-ClaudeGuard.ps1 -UpdateTaskOnly` as Administrator for a protected Program Files installation. |
