@@ -95,6 +95,62 @@ function Resolve-ClaudePackage {
     throw 'Microsoft Store Claude Desktop (Claude_pzs8sxrjxfjjc) was not found. Install Claude Desktop first.'
 }
 
+function Get-LoopbackListenerOwner([int]$Port) {
+    $listeners = @(Get-NetTCPConnection -State Listen -LocalAddress '127.0.0.1' -LocalPort $Port -ErrorAction Stop)
+    if ($listeners.Count -ne 1 -or -not $listeners[0].OwningProcess) {
+        throw "Expected one IPv4 loopback listener on port $Port."
+    }
+    return [int]$listeners[0].OwningProcess
+}
+
+function Resolve-FlClashIdentity([int]$Port) {
+    $controllerOwner = Get-LoopbackListenerOwner $Port
+    $proxyOwner = Get-LoopbackListenerOwner 17892
+    if ($controllerOwner -ne $proxyOwner) {
+        throw 'The FlClash controller and dedicated proxy listeners must have the same owner.'
+    }
+    $process = Get-Process -Id $controllerOwner -ErrorAction Stop
+    try { $processPath = $process.Path } catch { throw 'Cannot read the FlClash process image path.' }
+    if ([string]::IsNullOrWhiteSpace($processPath)) { throw 'Cannot read the FlClash process image path.' }
+    $image = Get-Item -LiteralPath $processPath -Force
+    if ($image.PSIsContainer) { throw 'The FlClash process image must be a file.' }
+    for ($item = $image; $null -ne $item; $item = $item.Parent) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "The FlClash process image path cannot contain a reparse point: $($item.FullName)"
+        }
+    }
+
+    $processInfo = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $controllerOwner"
+    if ($null -eq $processInfo) { throw 'Cannot inspect the FlClash process owner.' }
+    $owner = Invoke-CimMethod -InputObject $processInfo -MethodName GetOwnerSid
+    $taskUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $taskUserSid) {
+        throw 'FlClash must run as the account that installs and runs the protected task.'
+    }
+
+    $signature = Get-AuthenticodeSignature -FilePath $image.FullName
+    if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate) {
+        throw 'FlClash must have a valid Authenticode publisher signature.'
+    }
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try {
+        $signerHash = [BitConverter]::ToString($hasher.ComputeHash($signature.SignerCertificate.RawData)).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $hasher.Dispose()
+    }
+    if ($signerHash.Length -ne 64) { throw 'Cannot identify the FlClash publisher certificate.' }
+
+    if ((Get-LoopbackListenerOwner $Port) -ne $controllerOwner -or
+        (Get-LoopbackListenerOwner 17892) -ne $controllerOwner -or $process.HasExited) {
+        throw 'FlClash listener ownership changed during setup.'
+    }
+    return [pscustomobject]@{
+        Exe = $image.FullName
+        SignerSha256 = $signerHash
+        UserSid = $taskUserSid
+    }
+}
+
 function Resolve-AppContainerSid([string]$PackageFamilyName) {
     $regPath = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings'
     if (Test-Path -LiteralPath $regPath) {
@@ -186,6 +242,8 @@ if ([string]::IsNullOrWhiteSpace($ApprovedIp)) {
 if ([string]::IsNullOrWhiteSpace($ControllerSecret)) {
     $ControllerSecret = Read-Host 'FlClash controller secret (non-empty token)'
 }
+$flclash = Resolve-FlClashIdentity $ControllerPort
+Write-Host "Pinned FlClash identity: $($flclash.Exe)"
 
 $cfgObj = [ordered]@{
     proxy_port = 17892
@@ -196,6 +254,9 @@ $cfgObj = [ordered]@{
     approved_node = $ApprovedNode.Trim()
     controller_secret = $ControllerSecret.Trim()
     claude_exe = $claude.Exe
+    flclash_exe = $flclash.Exe
+    flclash_signer_sha256 = $flclash.SignerSha256
+    task_user_sid = $flclash.UserSid
     require_tun = $true
 }
 

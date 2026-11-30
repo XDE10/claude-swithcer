@@ -4,7 +4,12 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
+#include <sddl.h>
+#include <wintrust.h>
+#include <softpub.h>
 #include <winhttp.h>
+#include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -20,6 +25,33 @@ inline fs::path utf8Path(const std::string& text) {
 
 inline void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+inline std::array<unsigned char, 32> sha256Bytes(const std::string& text) {
+    require(text.size() == 64, "invalid signer fingerprint");
+    std::array<unsigned char, 32> result{};
+    const auto nibble = [](char value) -> unsigned char {
+        if (value >= '0' && value <= '9') return static_cast<unsigned char>(value - '0');
+        if (value >= 'a' && value <= 'f') return static_cast<unsigned char>(value - 'a' + 10);
+        if (value >= 'A' && value <= 'F') return static_cast<unsigned char>(value - 'A' + 10);
+        throw std::runtime_error("invalid signer fingerprint");
+    };
+    for (size_t i = 0; i < result.size(); ++i)
+        result[i] = static_cast<unsigned char>((nibble(text[i * 2]) << 4) | nibble(text[i * 2 + 1]));
+    return result;
+}
+
+inline std::vector<unsigned char> sidBytes(const std::string& text) {
+    const std::wstring wide(text.begin(), text.end());
+    PSID parsed = nullptr;
+    require(ConvertStringSidToSidW(wide.c_str(), &parsed), "invalid task user SID");
+    const bool valid = IsValidSid(parsed);
+    const DWORD size = valid ? GetLengthSid(parsed) : 0;
+    std::vector<unsigned char> result(size);
+    const bool copied = valid && size && CopySid(size, result.data(), parsed);
+    LocalFree(parsed);
+    require(copied, "invalid task user SID");
+    return result;
 }
 
 inline std::string readFile(const fs::path& path, size_t maxSize) {
@@ -77,14 +109,18 @@ inline std::string scalar(std::string value) {
 struct Settings {
     fs::path yaml;
     fs::path claude;
+    fs::path flclash;
     std::string ip, node, secret;
+    std::array<unsigned char, 32> flclashSigner;
+    std::vector<unsigned char> taskUserSid;
     unsigned short controller;
 
     explicit Settings(const fs::path& root) {
         auto config = parseJson(readFile(root / "private/config.json", 65536));
         const std::set<std::string> allowed{"proxy_port", "controller_port", "gateway_port",
             "approved_ip", "approved_node", "controller_secret", "claude_exe", "kiro_exe",
-            "require_tun", "flclash_config_file"};
+            "require_tun", "flclash_config_file", "flclash_exe", "flclash_signer_sha256",
+            "task_user_sid"};
         require(config.is_object(), "invalid settings");
         for (auto i = config.begin(); i != config.end(); ++i)
             require(allowed.contains(i.key()), "unknown setting");
@@ -114,7 +150,10 @@ struct Settings {
                 (a >> 8) != 0xcb0071, "public exit required");
         yaml = utf8Path(config.at("flclash_config_file").get<std::string>());
         claude = utf8Path(config.at("claude_exe").get<std::string>());
-        require(yaml.is_absolute() && claude.is_absolute(),
+        flclash = utf8Path(config.at("flclash_exe").get<std::string>());
+        flclashSigner = sha256Bytes(config.at("flclash_signer_sha256").get<std::string>());
+        taskUserSid = sidBytes(config.at("task_user_sid").get<std::string>());
+        require(yaml.is_absolute() && claude.is_absolute() && flclash.is_absolute(),
                 "absolute configuration paths required");
     }
 };
@@ -229,15 +268,102 @@ inline DWORD listenerOwner(unsigned short port) {
     return owner;
 }
 
+struct ControllerHandle {
+    HANDLE value = nullptr;
+    explicit ControllerHandle(HANDLE handle = nullptr) : value(handle) {}
+    ~ControllerHandle() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); }
+    ControllerHandle(const ControllerHandle&) = delete;
+};
+
+inline std::vector<unsigned char> controllerTokenData(HANDLE token, TOKEN_INFORMATION_CLASS kind) {
+    DWORD size = 0;
+    GetTokenInformation(token, kind, nullptr, 0, &size);
+    require(size && GetLastError() == ERROR_INSUFFICIENT_BUFFER, "cannot size controller token");
+    std::vector<unsigned char> data(size);
+    require(GetTokenInformation(token, kind, data.data(), size, &size), "cannot read controller token");
+    return data;
+}
+
+inline bool sameTokenUser(HANDLE token, const std::vector<unsigned char>& expected) {
+    const auto actual = controllerTokenData(token, TokenUser);
+    const auto actualUser = reinterpret_cast<const TOKEN_USER*>(actual.data());
+    return IsValidSid(actualUser->User.Sid) &&
+        EqualSid(actualUser->User.Sid, reinterpret_cast<PSID>(const_cast<unsigned char*>(expected.data())));
+}
+
+inline bool verifiedSigner(const fs::path& image, const std::array<unsigned char, 32>& expected) {
+    WINTRUST_FILE_INFO file{sizeof(file)};
+    file.pcwszFilePath = image.c_str();
+    WINTRUST_DATA trust{sizeof(trust)};
+    trust.dwUIChoice = WTD_UI_NONE;
+    trust.fdwRevocationChecks = WTD_REVOKE_NONE;
+    trust.dwUnionChoice = WTD_CHOICE_FILE;
+    trust.pFile = &file;
+    trust.dwStateAction = WTD_STATEACTION_VERIFY;
+    trust.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE;
+    GUID policy = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    const LONG status = WinVerifyTrust(nullptr, &policy, &trust);
+    bool matches = false;
+    if (status == ERROR_SUCCESS) {
+        const auto provider = WTHelperProvDataFromStateData(trust.hWVTStateData);
+        const auto signer = provider ? WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0) : nullptr;
+        unsigned char fingerprint[32]{};
+        DWORD size = sizeof(fingerprint);
+        matches = signer && signer->csCertChain && signer->pasCertChain[0].pCert &&
+            CertGetCertificateContextProperty(signer->pasCertChain[0].pCert,
+                CERT_SHA256_HASH_PROP_ID, fingerprint, &size) && size == expected.size() &&
+            std::equal(expected.begin(), expected.end(), fingerprint);
+    }
+    trust.dwStateAction = WTD_STATEACTION_CLOSE;
+    WinVerifyTrust(nullptr, &policy, &trust);
+    return status == ERROR_SUCCESS && matches;
+}
+
+inline void verifyControllerProcess(const Settings& settings, DWORD owner, HANDLE process) {
+    std::wstring image(32768, L'\0');
+    DWORD length = static_cast<DWORD>(image.size());
+    require(QueryFullProcessImageNameW(process, 0, image.data(), &length),
+            "cannot identify controller image");
+    image.resize(length);
+    require(_wcsicmp(image.c_str(), settings.flclash.c_str()) == 0,
+            "controller image path mismatch");
+
+    ControllerHandle processToken;
+    require(OpenProcessToken(process, TOKEN_QUERY, &processToken.value),
+            "cannot inspect controller user");
+    ControllerHandle managerToken;
+    require(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &managerToken.value),
+            "cannot inspect task user");
+    require(sameTokenUser(processToken.value, settings.taskUserSid) &&
+            sameTokenUser(managerToken.value, settings.taskUserSid),
+            "controller belongs to another user");
+    DWORD controllerSession = 0, managerSession = 0;
+    require(ProcessIdToSessionId(owner, &controllerSession) &&
+            ProcessIdToSessionId(GetCurrentProcessId(), &managerSession) &&
+            controllerSession == managerSession, "controller belongs to another session");
+    require(verifiedSigner(fs::path(image), settings.flclashSigner),
+            "controller publisher mismatch");
+}
+
+inline void requirePinnedController(const Settings& settings, DWORD owner, HANDLE process) {
+    require(WaitForSingleObject(process, 0) == WAIT_TIMEOUT &&
+            listenerOwner(settings.controller) == owner && listenerOwner(17892) == owner,
+            "controller listener changed");
+}
+
 inline void verifyController(const Settings& settings) {
     verifyRoute(settings);
     const auto owner = listenerOwner(settings.controller);
     require(owner && listenerOwner(17892) == owner, "controller and proxy owner mismatch");
+    ControllerHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, owner));
+    require(process.value, "cannot pin controller process");
+    verifyControllerProcess(settings, owner, process.value);
     require(settings.secret.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~+/=")
             == std::string::npos, "unsupported controller secret format");
     const std::wstring headers = L"Authorization: Bearer " +
         std::wstring(settings.secret.begin(), settings.secret.end()) + L"\r\n";
     const auto get = [&](const std::wstring& path) {
+        requirePinnedController(settings, owner, process.value);
         return parseJson(httpGet(L"127.0.0.1", settings.controller, path, headers.c_str(), false, 524288));
     };
     const auto live = get(L"/configs");

@@ -28,7 +28,31 @@ def test_build_script_builds_native_binaries_and_logs():
     assert "AISLiteNative" in source
     assert "AISLiteWatchdog" in source
     assert "-luuid" in source
+    assert "-lwintrust" in source and "-lcrypt32" in source
     assert "Start-Transcript" in source
+
+
+def test_controller_authenticates_listener_before_sending_bearer_token():
+    policy = (ROOT / "native/policy.hpp").read_text(encoding="utf-8")
+    setup = (ROOT / "windows/Setup-ClaudeGuard.ps1").read_text(encoding="utf-8-sig")
+    verifier = policy[policy.index("inline void verifyController("):policy.index("inline void verifyEgress(")]
+    identity = policy[policy.index("inline void verifyControllerProcess("):policy.index("inline void requirePinnedController(")]
+    pinning = policy[policy.index("inline void requirePinnedController("):policy.index("inline void verifyController(")]
+    assert 'config.at("flclash_exe")' in policy
+    assert 'config.at("flclash_signer_sha256")' in policy
+    assert 'config.at("task_user_sid")' in policy
+    assert "QueryFullProcessImageNameW" in identity
+    assert "sameTokenUser(processToken.value, settings.taskUserSid)" in identity
+    assert "ProcessIdToSessionId" in identity
+    assert "verifiedSigner(fs::path(image), settings.flclashSigner)" in identity
+    assert "WaitForSingleObject(process, 0) == WAIT_TIMEOUT" in pinning
+    assert "listenerOwner(settings.controller) == owner" in pinning
+    assert "listenerOwner(17892) == owner" in pinning
+    assert verifier.index("verifyControllerProcess") < verifier.index("Authorization: Bearer")
+    assert verifier.index("requirePinnedController") < verifier.index("httpGet")
+    assert "Get-AuthenticodeSignature" in setup
+    assert "GetOwnerSid" in setup
+    assert setup.index("Resolve-FlClashIdentity $ControllerPort") < setup.index("$cfgObj = [ordered]@{")
 
 
 def test_task_verifier_checks_exact_installed_action_and_principal():
