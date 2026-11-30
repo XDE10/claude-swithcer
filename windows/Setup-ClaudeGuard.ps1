@@ -2,10 +2,10 @@
 <#
 .SYNOPSIS
     One-click setup & task migration helper for AI Switcher Lite (Claude + FlClash + WFP).
-    Uses the current directory automatically; contains zero hardcoded user paths or secrets.
+    Installs the trusted build and configuration under Windows Program Files.
 
 .EXAMPLE
-    # Existing install moved to a flat root (updates scheduled task path + disables battery restrictions):
+    # Re-register an existing protected Program Files installation:
     .\windows\Setup-ClaudeGuard.ps1 -UpdateTaskOnly
 
 .EXAMPLE
@@ -25,7 +25,9 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$root = Split-Path -Parent $PSScriptRoot
+$sourceRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'Protected-Runtime.ps1')
+$root = Get-ProtectedRuntimeRoot
 $taskName = 'AISLite-Protected-Claude'
 $hostScript = Join-Path $root 'windows\Lite-Hidden-TaskHost.vbs'
 $nativeExe = Join-Path $root 'bin\AISLiteNative.exe'
@@ -48,28 +50,32 @@ function Register-ProtectedTask {
     if (-not (Test-Path -LiteralPath $hostScript -PathType Leaf)) {
         throw "Missing task host script: $hostScript"
     }
-    $wscript = Join-Path $env:SystemRoot 'System32\wscript.exe'
+    $wscript = Join-Path ([Environment]::SystemDirectory) 'wscript.exe'
     $argsText = '//B //Nologo "' + $hostScript + '" Claude'
-    $action = New-ScheduledTaskAction -Execute $wscript -Argument $argsText
+    $action = New-ScheduledTaskAction -Execute $wscript -Argument $argsText -WorkingDirectory $root
     $settings = New-ScheduledTaskSettingsSet `
         -AllowStartIfOnBatteries `
         -DontStopIfGoingOnBatteries `
         -StartWhenAvailable `
         -MultipleInstances IgnoreNew `
         -ExecutionTimeLimit ([TimeSpan]::Zero)
-    $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    $settings.Enabled = $false
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-ScheduledTaskPrincipal -UserId $identity.User.Value -LogonType Interactive -RunLevel Highest
+    $existing = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
     if ($existing) {
-        Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-        Set-ScheduledTask -TaskName $taskName -Action $action -Settings $settings | Out-Null
-        Write-Host "Updated scheduled task \$taskName -> $hostScript (battery start allowed)." -ForegroundColor Green
+        Set-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Principal $principal -Settings $settings | Out-Null
     } else {
-        $principal = New-ScheduledTaskPrincipal `
-            -UserId "$env:USERDOMAIN\$env:USERNAME" `
-            -LogonType Interactive `
-            -RunLevel Highest
-        Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings | Out-Null
-        Write-Host "Registered scheduled task \$taskName -> $hostScript (battery start allowed)." -ForegroundColor Green
+        Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Principal $principal -Settings $settings | Out-Null
     }
+    $scheduler = New-Object -ComObject 'Schedule.Service'
+    $scheduler.Connect()
+    $registered = $scheduler.GetFolder('\').GetTask($taskName)
+    # The interactive account can read/run the task. Only administrators and
+    # SYSTEM own and update it. Do not add the scheduler's default principal ACE.
+    $registered.SetSecurityDescriptor("O:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGX;;;$($identity.User.Value))", 0x10)
+    Enable-ScheduledTask -TaskName $taskName -TaskPath '\' | Out-Null
+    Write-Host "Registered scheduled task \$taskName -> $hostScript (battery start allowed)."
 }
 
 function Resolve-ClaudePackage {
@@ -103,29 +109,63 @@ function Resolve-AppContainerSid([string]$PackageFamilyName) {
     return ''
 }
 
-Assert-Admin
-New-Item -ItemType Directory -Path $privateDir, $logsDir -Force | Out-Null
-
-if ($UpdateTaskOnly) {
-    foreach ($req in @($nativeExe, $watchdogExe, $wfpExe, $configPath, $manifestPath)) {
-        if (-not (Test-Path -LiteralPath $req -PathType Leaf)) {
-            throw "Required runtime file missing: $req"
+function Invoke-RuntimeMaintenance([scriptblock]$Maintenance) {
+    $mutex = [Threading.Mutex]::new($false, 'Global\AISLiteNative-AutoReconcile')
+    $held = $false
+    try {
+        try { $held = $mutex.WaitOne(30000) } catch [Threading.AbandonedMutexException] { $held = $true }
+        if (-not $held) { throw 'Protected startup is busy.' }
+        if (Get-Process -Name AISLiteNative,AISLiteWatchdog,Claude -ErrorAction SilentlyContinue) {
+            throw 'Close Claude and wait for the protected session to finish before setup.'
         }
+        $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
+        if ($task) {
+            Disable-ScheduledTask -TaskName $taskName -TaskPath '\' | Out-Null
+            Stop-ScheduledTask -TaskName $taskName -TaskPath '\'
+        }
+        & $Maintenance
+    } finally {
+        if ($held) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
     }
-    Register-ProtectedTask
+}
+
+function Assert-InstalledRuntime {
+    Assert-ProtectedRuntimeTree $root -Root
+    foreach ($file in @($nativeExe, $watchdogExe, $wfpExe, $hostScript, $configPath, $manifestPath,
+            (Join-Path $root 'windows\Auto-Reconcile.ps1'), (Join-Path $root 'windows\Wfp-Control.ps1'))) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed runtime file: $file" }
+    }
+}
+
+function Invoke-SetupAudit {
     if (-not $SkipAudit) {
-        Write-Host 'Running AISLiteNative.exe --audit ...'
         & $nativeExe --audit
-        if ($LASTEXITCODE -ne 0) { throw 'AISLiteNative.exe --audit failed. Check logs\native-lite.log.' }
+        if ($LASTEXITCODE -ne 0) { throw "Native preflight failed. See $logsDir\native-lite.log." }
     }
-    Write-Host 'Migration complete. You can now launch Claude via Open-Claude.cmd or Start Menu.' -ForegroundColor Green
+}
+
+Assert-Admin
+if ($UpdateTaskOnly) {
+    if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+        throw 'Run full setup once to migrate to the protected Program Files runtime.'
+    }
+    Assert-InstalledRuntime
+    Invoke-RuntimeMaintenance {
+        $inspection = & (Join-Path $root 'windows\Wfp-Control.ps1') -Mode Inspect -Root $root
+        if (-not $inspection.locked) { throw 'Existing WFP lock is incomplete.' }
+        Invoke-SetupAudit
+        Register-ProtectedTask
+    }
     exit 0
 }
 
-# Full first-time setup
-foreach ($binFile in @($nativeExe, $watchdogExe, $wfpExe)) {
-    if (-not (Test-Path -LiteralPath $binFile -PathType Leaf)) {
-        throw "Missing binary: $binFile. Build native binaries first with .\windows\Build-Native.ps1 (see README.md)."
+$runtimeFiles = @('bin\AISLiteNative.exe','bin\AISLiteWatchdog.exe','bin\wfp_guard.exe',
+    'windows\Lite-Hidden-TaskHost.vbs','windows\Auto-Reconcile.ps1','windows\Wfp-Control.ps1')
+foreach ($relative in $runtimeFiles) {
+    $file = Get-Item -LiteralPath (Join-Path $sourceRoot $relative) -Force
+    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Expected a regular build artifact or script: $relative"
     }
 }
 
@@ -158,34 +198,33 @@ $cfgObj = [ordered]@{
     claude_exe = $claude.Exe
     require_tun = $true
 }
-[IO.File]::WriteAllText($configPath, (($cfgObj | ConvertTo-Json -Depth 6) + [Environment]::NewLine), [Text.UTF8Encoding]::new($false))
-Write-Host "Wrote $configPath"
 
-# Build initial claude-manifest.txt
-$rows = New-Object 'System.Collections.Generic.List[string]'
+# Discover identities before disabling the old launcher or changing files.
+$rows = [System.Collections.Generic.List[string]]::new()
 $tab = [string][char]9
 foreach ($item in (Get-ChildItem -LiteralPath $claude.InstallLocation -Recurse -File -Filter '*.exe' | Sort-Object FullName)) {
     $rows.Add('p' + $tab + $item.FullName)
 }
 $sid = Resolve-AppContainerSid $claude.PackageFamilyName
 if ($sid) { $rows.Add('s' + $tab + $sid) }
-[IO.File]::WriteAllText($manifestPath, (($rows -join [Environment]::NewLine) + [Environment]::NewLine), [Text.UTF8Encoding]::new($false))
-Write-Host "Wrote $manifestPath ($($rows.Count) identities)"
 
-# Apply fail-closed WFP lock & base filters
-& (Join-Path $root 'windows\Wfp-Control.ps1') -Mode Lock -Apply -Root $root
-& $wfpExe install $manifestPath 17891 | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Failed to install WFP base filters.' }
-Write-Host 'WFP persistent lock and base filters installed.' -ForegroundColor Green
-
-Register-ProtectedTask
-
-if (-not $SkipAudit) {
-    Write-Host 'Running AISLiteNative.exe --audit ...'
-    & $nativeExe --audit
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning 'Preflight audit failed (check FlClash listener 127.0.0.1:17892, approved IP, and logs\native-lite.log).'
-        exit 1
+Invoke-RuntimeMaintenance {
+    Initialize-ProtectedRuntime $root
+    foreach ($name in @('bin','windows','private','logs')) {
+        [void][IO.Directory]::CreateDirectory((Join-Path $root $name))
     }
+    foreach ($relative in $runtimeFiles) {
+        # Copy file data into new protected files without importing source ACLs.
+        [IO.File]::WriteAllBytes((Join-Path $root $relative), [IO.File]::ReadAllBytes((Join-Path $sourceRoot $relative)))
+    }
+    [IO.File]::WriteAllText($configPath, (($cfgObj | ConvertTo-Json -Depth 6) + [Environment]::NewLine), [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($manifestPath, (($rows -join [Environment]::NewLine) + [Environment]::NewLine), [Text.UTF8Encoding]::new($false))
+    Assert-InstalledRuntime
+
+    & (Join-Path $root 'windows\Wfp-Control.ps1') -Mode Lock -Apply -Root $root
+    & $wfpExe install $manifestPath 17891 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to install WFP base filters.' }
+    Invoke-SetupAudit
+    Register-ProtectedTask
 }
-Write-Host 'Setup complete! Launch Claude via Open-Claude.cmd.' -ForegroundColor Green
+Write-Host 'Setup complete! Launch Claude via Open-Claude.cmd.'

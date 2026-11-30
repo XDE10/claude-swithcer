@@ -48,3 +48,15 @@ def test_manifest_parsers_allow_spaces_but_require_tab_delimiters():
     assert "$line[1] -ne [char]9" in WFP_CONTROL
     assert "IsPathRooted($value)" in RECONCILER
     assert "IsPathRooted($value)" in WFP_CONTROL
+
+def test_elevated_task_targets_only_the_protected_install():
+    assert "$root = Get-ProtectedRuntimeRoot" in SETUP
+    assert "$hostScript = Join-Path $root" in SETUP
+    assert "-WorkingDirectory $root" in SETUP
+    registration = SETUP[SETUP.index("function Register-ProtectedTask"):SETUP.index("function Resolve-ClaudePackage")]
+    assert "$sourceRoot" not in registration
+    assert registration.index("$settings.Enabled = $false") < registration.index("Register-ScheduledTask")
+    assert registration.index("SetSecurityDescriptor") < registration.index("Enable-ScheduledTask")
+    deployment = SETUP[SETUP.rindex("Invoke-RuntimeMaintenance {"):]
+    assert deployment.index("Assert-InstalledRuntime") < deployment.index("-Mode Lock -Apply")
+    assert deployment.index("-Mode Lock -Apply") < deployment.index("Register-ProtectedTask")

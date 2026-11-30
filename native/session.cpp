@@ -2,6 +2,7 @@
 #include "watchdog.h"
 #include <tlhelp32.h>
 #include <psapi.h>
+#include <userenv.h>
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -251,25 +252,93 @@ static void requireWin32(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(std::string(message) + " (" + std::to_string(GetLastError()) + ")");
 }
 
-static void startApp(const fs::path& path, HANDLE job) {
+template<class T>
+static T tokenValue(HANDLE token, TOKEN_INFORMATION_CLASS kind) {
+    T value{};
+    DWORD size = 0;
+    requireWin32(GetTokenInformation(token, kind, &value, sizeof(value), &size), "query token failed");
+    return value;
+}
+
+static std::vector<unsigned char> tokenData(HANDLE token, TOKEN_INFORMATION_CLASS kind) {
+    DWORD size = 0;
+    GetTokenInformation(token, kind, nullptr, 0, &size);
+    require(size > 0 && GetLastError() == ERROR_INSUFFICIENT_BUFFER, "query token size failed");
+    std::vector<unsigned char> data(size);
+    requireWin32(GetTokenInformation(token, kind, data.data(), size, &size), "query token failed");
+    return data;
+}
+
+static void requireDesktopToken(HANDLE token, HANDLE expected) {
+    require(tokenValue<TOKEN_ELEVATION_TYPE>(token, TokenElevationType) == TokenElevationTypeLimited &&
+        !tokenValue<TOKEN_ELEVATION>(token, TokenElevation).TokenIsElevated,
+        "Claude requires a filtered UAC token");
+    const auto label = tokenData(token, TokenIntegrityLevel);
+    const auto sid = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(label.data())->Label.Sid;
+    const auto rid = *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) - 1);
+    require(rid >= SECURITY_MANDATORY_MEDIUM_RID && rid < SECURITY_MANDATORY_HIGH_RID,
+        "Claude requires medium integrity");
+    const auto actualUser = tokenData(token, TokenUser);
+    const auto expectedUser = tokenData(expected, TokenUser);
+    require(EqualSid(reinterpret_cast<const TOKEN_USER*>(actualUser.data())->User.Sid,
+        reinterpret_cast<const TOKEN_USER*>(expectedUser.data())->User.Sid) &&
+        tokenValue<DWORD>(token, TokenSessionId) == tokenValue<DWORD>(expected, TokenSessionId),
+        "Claude desktop token belongs to another account or session");
+}
+
+static void loadDesktopToken(Handle& desktop) {
+    Handle elevated;
+    requireWin32(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &elevated.value), "open manager token failed");
+    require(tokenValue<TOKEN_ELEVATION_TYPE>(elevated.value, TokenElevationType) == TokenElevationTypeFull,
+        "protected task requires an elevated interactive account with UAC enabled");
+    Handle linked(tokenValue<TOKEN_LINKED_TOKEN>(elevated.value, TokenLinkedToken).LinkedToken);
+    constexpr DWORD access = TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_QUERY;
+    requireWin32(DuplicateTokenEx(linked.value, access, nullptr, SecurityImpersonation, TokenPrimary,
+        &desktop.value), "duplicate desktop token failed");
+    requireDesktopToken(desktop.value, elevated.value);
+}
+
+static std::vector<wchar_t> desktopEnvironment(HANDLE token) {
+    struct Environment {
+        LPVOID value = nullptr;
+        ~Environment() { if (value) DestroyEnvironmentBlock(value); }
+    } environment;
+    requireWin32(CreateEnvironmentBlock(&environment.value, token, FALSE), "create desktop environment failed");
+    std::vector<std::wstring> entries;
+    for (auto entry = static_cast<const wchar_t*>(environment.value); *entry; entry += std::wcslen(entry) + 1) {
+        if (_wcsnicmp(entry, L"HTTP_PROXY=", 11) && _wcsnicmp(entry, L"HTTPS_PROXY=", 12) &&
+            _wcsnicmp(entry, L"ALL_PROXY=", 10) && _wcsnicmp(entry, L"NO_PROXY=", 9)) entries.emplace_back(entry);
+    }
+    entries.insert(entries.end(), {L"HTTP_PROXY=http://127.0.0.1:17891", L"HTTPS_PROXY=http://127.0.0.1:17891",
+        L"ALL_PROXY=http://127.0.0.1:17891", L"NO_PROXY=localhost,127.0.0.1,::1"});
+    std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return _wcsicmp(a.c_str(), b.c_str()) < 0; });
+    std::vector<wchar_t> block;
+    for (const auto& entry : entries) block.insert(block.end(), entry.c_str(), entry.c_str() + entry.size() + 1);
+    block.push_back(L'\0');
+    return block;
+}
+
+static void startApp(const fs::path& path, HANDLE job, HANDLE desktop) {
     if (running(path)) return;
-    for (const auto key : {L"HTTP_PROXY", L"HTTPS_PROXY", L"ALL_PROXY"})
-        requireWin32(SetEnvironmentVariableW(key, L"http://127.0.0.1:17891"), "proxy environment failed");
-    requireWin32(SetEnvironmentVariableW(L"NO_PROXY", L"localhost,127.0.0.1,::1"),
-            "proxy bypass environment failed");
+    auto environment = desktopEnvironment(desktop);
     auto command = quote(path) + L" --proxy-server=http://127.0.0.1:17891";
     const auto directory = path.parent_path();
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    requireWin32(CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE,
-        CREATE_SUSPENDED, nullptr, directory.c_str(), &startup, &process), "protected app launch failed");
+    requireWin32(CreateProcessWithTokenW(desktop, 0, path.c_str(), command.data(),
+        CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, environment.data(), directory.c_str(), &startup, &process),
+        "protected app launch failed");
     Handle child(process.hProcess), thread(process.hThread);
-    if (!AssignProcessToJobObject(job, child.value) || ResumeThread(thread.value) == DWORD(-1)) {
-        const auto error = GetLastError();
+    try {
+        Handle actual;
+        requireWin32(OpenProcessToken(child.value, TOKEN_QUERY, &actual.value), "open Claude token failed");
+        requireDesktopToken(actual.value, desktop);
+        requireWin32(AssignProcessToJobObject(job, child.value), "cannot track protected application");
+        requireWin32(ResumeThread(thread.value) != DWORD(-1), "cannot resume protected application");
+    } catch (...) {
         TerminateProcess(child.value, 1);
-        SetLastError(error);
-        requireWin32(false, "cannot track protected application");
+        throw;
     }
 }
 
@@ -398,6 +467,9 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
     require(scope.call(L"status-lock") == 2 * scope.identities, "persistent lock missing");
     require(!running(settings.claude), "close existing protected app before starting");
 
+    Handle desktop;
+    loadDesktopToken(desktop);
+
     Watchdog watchdog(root, scope);
     Gate gate(settings, log);
     Handle job(CreateJobObjectW(nullptr, nullptr));
@@ -422,7 +494,7 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
         require(scope.call(L"status-lock") == 0 &&
             scope.call(L"status") >= 2 * scope.identities, "WFP unlock verification failed");
         require(gate.safe() && watchdog.alive(), "gateway or watchdog not verified before app launch");
-        startApp(settings.claude, job.value);
+        startApp(settings.claude, job.value, desktop.value);
         log.write("Claude started");
         auto lastSeen = now();
         auto nextInventory = now();
@@ -431,7 +503,7 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
             if (!gate.fresh()) { gate.stop("verification lease expired"); break; }
             gate.acceptClients();
             if (gate.safe() && WaitForSingleObject(request.value, 0) == WAIT_OBJECT_0) {
-                startApp(settings.claude, job.value);
+                startApp(settings.claude, job.value, desktop.value);
                 lastSeen = now();
                 log.write("Claude requested");
             }
@@ -488,6 +560,8 @@ int wmain(int argc, wchar_t** argv) {
         const Settings settings(root);
         if (mode == L"--audit") {
             verifyNoLegacyTasks();
+            Handle desktop;
+            loadDesktopToken(desktop);
             verifyController(settings);
             verifyEgress(settings);
             PROCESS_MEMORY_COUNTERS info{};

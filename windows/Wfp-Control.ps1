@@ -10,7 +10,10 @@ param(
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
-if ([string]::IsNullOrWhiteSpace($Root)) { $Root = Split-Path -Parent $PSScriptRoot }
+if ([string]::IsNullOrWhiteSpace($Root)) {
+    $programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
+    $Root = Join-Path $programFiles 'AI Switcher Lite'
+}
 $bin=Join-Path $Root 'bin'
 $trustedHashes=@{
     'wfp_guard.exe'='881d4854271fb4ecb5d306d5060bdf1acd9fb7358e61965df412913f7fab84c4'

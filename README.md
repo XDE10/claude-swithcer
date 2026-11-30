@@ -6,13 +6,13 @@ AI Switcher Lite is a fail-closed Windows network gate for Microsoft Store Claud
 
 - WFP locks the tracked Claude identities before startup. A protected session permits TCP to the local gateway at `127.0.0.1:17891`, which forwards to FlClash at `127.0.0.1:17892`.
 - The native manager checks the dedicated listener, controller policy and exit IP through two independent endpoints before opening the session. A separate watchdog attempts to restore the WFP lock before terminating a stalled manager.
-- The scheduled task reconciles the manifest after Microsoft Store updates. The session manager and watchdog are native executables.
+- The scheduled task reconciles the manifest after Microsoft Store updates. The elevated manager and watchdog are native executables. Claude uses the same account’s filtered, medium-integrity desktop token.
 
 ## Install and launch
 
-Use x64 Windows 10 or 11 with Microsoft Store Claude Desktop (package family `Claude_pzs8sxrjxfjjc`), Windows PowerShell 5.1 or later, and an x64 MinGW-w64 toolchain with C++20 support. Put `g++.exe` and its companion `gcc.exe` on PATH.
+Use x64 Windows 10 or 11 with Microsoft Store Claude Desktop (package family `Claude_pzs8sxrjxfjjc`), 64-bit Windows PowerShell 5.1 or later, an interactive administrator account with UAC enabled, and an x64 MinGW-w64 toolchain with C++20 support. Put `g++.exe` and its companion `gcc.exe` on PATH.
 
-1. Clone to the folder where the scheduled task will run and build the native executables.
+1. Clone and build the native executables.
 
    ```powershell
    git clone https://github.com/XDE10/claude-swithcer.git AI-Switcher
@@ -30,18 +30,19 @@ Use x64 Windows 10 or 11 with Microsoft Store Claude Desktop (package family `Cl
    .\windows\Setup-ClaudeGuard.ps1 -ApprovedNode 'AIS-Approved-IP'
    ```
 
-   Use the same node name as in the override. Setup writes the local config and identity manifest, applies the WFP lock and baseline rules, registers `\AISLite-Protected-Claude`, and runs the native preflight audit. Confirm `NATIVE_PREFLIGHT_OK` before launching.
+   Use the same node name as in the override. Setup installs the trusted build, local config and identity manifest under `Program Files\AI Switcher Lite` with administrator-only write access. It applies the WFP lock and baseline rules, registers `\AISLite-Protected-Claude`, and runs the native preflight audit. Confirm `NATIVE_PREFLIGHT_OK` before launching. To migrate a previous checkout-based installation, close Claude, wait for the manager and watchdog to exit, and run this full setup with your existing FlClash settings.
 
 4. Double-click [Open-Claude.cmd](Open-Claude.cmd). It starts the protected scheduled task. The optional [silent launcher](windows/Launch-Protected-Claude.vbs) starts the same task.
 
 ## Maintenance and tests
 
 ```powershell
-# Check the proxy preflight and inspect the idle WFP lock
-.\bin\AISLiteNative.exe --audit
+# In Administrator PowerShell, check the installed runtime and idle WFP lock
+$runtime = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'AI Switcher Lite'
+& (Join-Path $runtime 'bin\AISLiteNative.exe') --audit
 .\windows\Wfp-Control.ps1 -Mode Inspect
 
-# Repoint an existing task after moving the project folder (Administrator)
+# Re-register a task for an existing protected Program Files installation
 .\windows\Setup-ClaudeGuard.ps1 -UpdateTaskOnly
 .\windows\Verify-NativeTasks.ps1
 
@@ -49,9 +50,10 @@ Use x64 Windows 10 or 11 with Microsoft Store Claude Desktop (package family `Cl
 python -m pip install pytest
 python -m pytest -q
 .\tests\Test-AutoReconcile-Functions.ps1
+.\tests\Test-ProtectedRuntime.ps1
 ```
 
-The proxy audit checks controller policy and exit IP. Use the WFP inspection separately to confirm `locked: True` while idle. System DNS delegation relies on FlClash TUN. Keep `private/`, `logs/`, `reports/`, and built executables local.
+The audit verifies that a filtered desktop token is available and checks controller policy and exit IP. Use the WFP inspection separately to confirm `locked: True` while idle. System DNS delegation relies on FlClash TUN. Keep `private/`, `logs/`, `reports/`, and built executables local.
 
 See [AGENTS.md](AGENTS.md) for deployment details, [Actions] for automated checks, [security policy] for reporting, and [third-party notices] for bundled license terms. The repository currently has no project-wide license.
 
@@ -61,13 +63,13 @@ AI Switcher Lite 是面向 Microsoft Store 版 Claude Desktop 的 Windows 失效
 
 - 启动前，WFP 锁定清单中的 Claude 身份。受保护会话只允许通过 TCP 访问本地网关 `127.0.0.1:17891`，再转发到 FlClash 的 `127.0.0.1:17892`。
 - 原生管理器在放行前校验专用监听、Controller 策略，并通过两个独立端点确认出口 IP。管理器失去响应时，独立看门狗先尝试恢复 WFP 锁，再终止管理器。
-- 计划任务会在 Microsoft Store 更新后核对并刷新身份清单。会话管理器和看门狗均为原生程序。
+- 计划任务会在 Microsoft Store 更新后核对并刷新身份清单。提权运行的会话管理器和看门狗均为原生程序。Claude 使用同一账户经 UAC 过滤的中完整性桌面令牌。
 
 ## 安装与启动
 
-需要 x64 Windows 10 或 11、Microsoft Store 版 Claude Desktop（包家族名 `Claude_pzs8sxrjxfjjc`）、Windows PowerShell 5.1 或更高版本，以及支持 C++20 的 x64 MinGW-w64。将同套工具链的 `g++.exe` 和 `gcc.exe` 加入 PATH。
+需要 x64 Windows 10 或 11、Microsoft Store 版 Claude Desktop（包家族名 `Claude_pzs8sxrjxfjjc`）、64 位 Windows PowerShell 5.1 或更高版本、启用 UAC 的交互式管理员账户，以及支持 C++20 的 x64 MinGW-w64。将同套工具链的 `g++.exe` 和 `gcc.exe` 加入 PATH。
 
-1. 克隆到计划任务将长期使用的目录，编译原生程序。
+1. 克隆仓库并编译原生程序。
 
    ```powershell
    git clone https://github.com/XDE10/claude-swithcer.git AI-Switcher
@@ -85,18 +87,19 @@ AI Switcher Lite 是面向 Microsoft Store 版 Claude Desktop 的 Windows 失效
    .\windows\Setup-ClaudeGuard.ps1 -ApprovedNode 'AIS-Approved-IP'
    ```
 
-   节点名须与覆写脚本一致。初始化会写入本地配置和身份清单、应用 WFP 锁和基础规则、注册 `\AISLite-Protected-Claude`，并运行原生预检。确认输出 `NATIVE_PREFLIGHT_OK` 后再启动。
+   节点名须与覆写脚本一致。初始化将可信构建、本地配置和身份清单安装到仅管理员可写的 `Program Files\AI Switcher Lite`，再应用 WFP 锁和基础规则、注册 `\AISLite-Protected-Claude`，并运行原生预检。确认输出 `NATIVE_PREFLIGHT_OK` 后再启动。从旧的工作区部署迁移时，先关闭 Claude 并等待管理器和看门狗退出，再用原 FlClash 设置执行完整初始化。
 
 4. 双击 [Open-Claude.cmd](Open-Claude.cmd) 触发受保护计划任务。可选的[静默启动器](windows/Launch-Protected-Claude.vbs)调用同一个任务。
 
 ## 维护与测试
 
 ```powershell
-# 运行代理预检，查看空闲时的 WFP 锁
-.\bin\AISLiteNative.exe --audit
+# 在管理员 PowerShell 中检查已安装运行环境和空闲时的 WFP 锁
+$runtime = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'AI Switcher Lite'
+& (Join-Path $runtime 'bin\AISLiteNative.exe') --audit
 .\windows\Wfp-Control.ps1 -Mode Inspect
 
-# 项目移至新目录后更新现有任务路径（管理员）
+# 为已有的 Program Files 受保护安装重新注册任务
 .\windows\Setup-ClaudeGuard.ps1 -UpdateTaskOnly
 .\windows\Verify-NativeTasks.ps1
 
@@ -104,9 +107,10 @@ AI Switcher Lite 是面向 Microsoft Store 版 Claude Desktop 的 Windows 失效
 python -m pip install pytest
 python -m pytest -q
 .\tests\Test-AutoReconcile-Functions.ps1
+.\tests\Test-ProtectedRuntime.ps1
 ```
 
-代理预检验证 Controller 策略和出口 IP。空闲时可单独检查 WFP，确认 `locked: True`。系统 DNS 转发依赖 FlClash TUN。请将 `private/`、`logs/`、`reports/` 和编译后的程序保留在本地。
+预检验证过滤后的桌面令牌可用，并检查 Controller 策略和出口 IP。空闲时可单独检查 WFP，确认 `locked: True`。系统 DNS 转发依赖 FlClash TUN。请将 `private/`、`logs/`、`reports/` 和编译后的程序保留在本地。
 
 部署细节见 [AGENTS.md](AGENTS.md)，自动化检查见 [Actions]，漏洞报告见[安全政策][security policy]，内置依赖的许可见[第三方声明][third-party notices]。仓库目前没有项目级许可证。
 
