@@ -103,12 +103,13 @@ def test_manager_validates_filtered_token_before_unlock_and_child_before_resume(
     assert session.index("loadDesktopToken(shell, desktop)") < session.index('scope.call(L"unlock")')
     assert "GetShellWindow()" in source and "TokenElevationTypeLimited" in source
     assert "TokenLinkedToken" not in source
-    assert "requireDesktopToken(desktop.value, elevated.value)" in source
+    assert "requireDesktopToken(token.value, elevated.value)" in source
     assert "SECURITY_MANDATORY_HIGH_RID" in source
     assert "WinBuiltinAdministratorsSid" in source and "TokenPrivileges" in source
     assert "packagedChild && type == TokenElevationTypeDefault" in source
     assert launch.index("launcher parent is not elevated") < launch.index("CreateProcessW(nullptr, command.data()")
-    assert "CreateProcessWithTokenW(desktop, 0, executable.c_str()" in source
+    assert "PROC_THREAD_ATTRIBUTE_PARENT_PROCESS" in source
+    assert "requireDesktopToken(brokerToken.value, desktop)" in source
     assert "GetNamedPipeClientProcessId" in source and "GetNamedPipeServerProcessId" in launch
     assert "GetPackageFamilyName(child" in source
     assert "Microsoft/WindowsApps/claude-desktop.exe" in source
