@@ -167,17 +167,35 @@ function Resolve-FlClashIdentity([int]$Port) {
 }
 
 function Resolve-AppContainerSid([string]$PackageFamilyName) {
-    $regPath = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings'
-    if (Test-Path -LiteralPath $regPath) {
-        foreach ($key in Get-ChildItem -LiteralPath $regPath -ErrorAction SilentlyContinue) {
-            $props = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
-            if ($props -and $props.PSObject.Properties['Moniker'] -and
-                [string]$props.Moniker -eq $PackageFamilyName) {
-                return $key.PSChildName
-            }
-        }
+    if ([string]::IsNullOrWhiteSpace($PackageFamilyName)) { throw 'Package family name is required.' }
+    if (-not ('AISLite.PackageIdentityNative' -as [type])) {
+        Add-Type -Namespace AISLite -Name PackageIdentityNative -MemberDefinition @'
+[DllImport("userenv.dll", CharSet = CharSet.Unicode)]
+public static extern int DeriveAppContainerSidFromAppContainerName(string name, out IntPtr sid);
+[DllImport("advapi32.dll")]
+public static extern IntPtr FreeSid(IntPtr sid);
+'@
     }
-    return ''
+    $nativeSid = [IntPtr]::Zero
+    $result = [AISLite.PackageIdentityNative]::DeriveAppContainerSidFromAppContainerName(
+        $PackageFamilyName, [ref]$nativeSid)
+    if ($result -ne 0 -or $nativeSid -eq [IntPtr]::Zero) {
+        throw "Cannot derive the package SID for $PackageFamilyName (HRESULT 0x$($result.ToString('x8')))."
+    }
+    try { return ([Security.Principal.SecurityIdentifier]::new($nativeSid)).Value }
+    finally { [void][AISLite.PackageIdentityNative]::FreeSid($nativeSid) }
+}
+
+function Assert-ManifestPackageSid([string]$Path, [string]$ExpectedSid) {
+    $expected = [Security.Principal.SecurityIdentifier]::new($ExpectedSid)
+    $sidRows = @([IO.File]::ReadAllLines($Path, [Text.Encoding]::UTF8) | ForEach-Object {
+        $line = $_.TrimStart([char]0xfeff)
+        if ($line.StartsWith('s' + [char]9)) { $line.Substring(2) }
+    })
+    if ($sidRows.Count -ne 1) { throw "WFP manifest must contain exactly one Claude package SID: $Path" }
+    try { $actual = [Security.Principal.SecurityIdentifier]::new($sidRows[0]) }
+    catch { throw "WFP manifest contains an invalid Claude package SID: $Path" }
+    if (-not $actual.Equals($expected)) { throw "WFP manifest contains the wrong Claude package SID: $Path" }
 }
 
 function Invoke-RuntimeMaintenance([scriptblock]$Maintenance) {
@@ -207,6 +225,7 @@ function Assert-InstalledRuntime {
             (Join-Path $root 'windows\Auto-Reconcile.ps1'), (Join-Path $root 'windows\Wfp-Control.ps1'))) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed runtime file: $file" }
     }
+    Assert-ManifestPackageSid $manifestPath (Resolve-AppContainerSid 'Claude_pzs8sxrjxfjjc')
 }
 
 function Invoke-SetupAudit {
@@ -255,6 +274,7 @@ if (Test-Path -LiteralPath $configPath -PathType Leaf) {
 }
 
 $claude = Resolve-ClaudePackage
+$sid = Resolve-AppContainerSid $claude.PackageFamilyName
 Write-Host "Found Claude Desktop: $($claude.Exe)"
 
 if ([string]::IsNullOrWhiteSpace($FlClashConfig)) {
@@ -296,8 +316,7 @@ $tab = [string][char]9
 foreach ($item in (Get-ChildItem -LiteralPath $claude.InstallLocation -Recurse -File -Filter '*.exe' | Sort-Object FullName)) {
     $rows.Add('p' + $tab + $item.FullName)
 }
-$sid = Resolve-AppContainerSid $claude.PackageFamilyName
-if ($sid) { $rows.Add('s' + $tab + $sid) }
+$rows.Add('s' + $tab + $sid)
 
 Invoke-RuntimeMaintenance {
     Initialize-ProtectedRuntime $root

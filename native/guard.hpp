@@ -2,7 +2,9 @@
 
 #include "policy.hpp"
 #include <bcrypt.h>
+#include <sddl.h>
 #include <taskschd.h>
+#include <userenv.h>
 #include <memory>
 
 struct Handle {
@@ -97,16 +99,35 @@ struct Scope {
         require(sha256File(helper, 8 * 1024 * 1024) ==
             "881d4854271fb4ecb5d306d5060bdf1acd9fb7358e61965df412913f7fab84c4",
             "WFP helper hash mismatch");
+        struct DerivedSid {
+            PSID value = nullptr;
+            ~DerivedSid() { if (value) FreeSid(value); }
+        } expectedPackage;
+        require(SUCCEEDED(DeriveAppContainerSidFromAppContainerName(
+                    L"Claude_pzs8sxrjxfjjc", &expectedPackage.value)) && expectedPackage.value,
+                "cannot derive Claude package SID");
         std::istringstream input(readFile(manifest, 65536));
+        unsigned packageIdentities = 0;
         for (std::string line; std::getline(input, line);) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line.empty() || line.front() == '#') continue;
             require(line.size() > 2 && line[1] == '\t' && (line[0] == 'p' || line[0] == 's'),
                     "invalid WFP identity");
             ++identities;
-            if (line[0] == 'p') executables.push_back(utf8Path(line.substr(2)));
+            if (line[0] == 'p') {
+                executables.push_back(utf8Path(line.substr(2)));
+            } else {
+                PSID actual = nullptr;
+                const auto text = utf8Path(line.substr(2)).wstring();
+                require(ConvertStringSidToSidW(text.c_str(), &actual), "invalid WFP package SID");
+                const bool matches = EqualSid(expectedPackage.value, actual);
+                LocalFree(actual);
+                require(matches, "unexpected WFP package SID");
+                ++packageIdentities;
+            }
         }
         require(identities && identities <= 512, "invalid WFP manifest count");
+        require(packageIdentities == 1, "Claude package SID missing or duplicated");
     }
 
     unsigned call(const wchar_t* operation) const {
