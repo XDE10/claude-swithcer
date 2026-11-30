@@ -1,4 +1,5 @@
 """Static regression guards for the native failover ordering and repo hygiene contracts."""
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +22,28 @@ def test_manager_enters_active_phase_before_first_wfp_unlock():
     phase = source.index("WATCH_ACTIVE, WATCH_STARTUP")
     unlock = source.index('scope.call(L"unlock")')
     assert phase < unlock
+
+
+def test_controller_accepts_only_reviewed_concrete_outbounds():
+    source = (ROOT / "native/policy.hpp").read_text(encoding="utf-8")
+    controller = source[source.index("inline void verifyController"):source.index("inline void verifyEgress")]
+    allowlist = controller.split("concreteTypesV1{", 1)[1].split("};", 1)[0]
+    allowed_types = set(re.findall(r'"([^"]+)"', allowlist))
+    assert allowed_types == {
+        "ANYTLS", "HTTP", "HYSTERIA", "HYSTERIA2", "MASQUE", "MIERU", "SHADOWSOCKS",
+        "SHADOWSOCKSR", "SNELL", "SOCKS5", "SSH", "TROJAN", "TUIC", "VLESS", "VMESS",
+        "WIREGUARD",
+    }
+    for policy_type in (
+        "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "SELECTOR", "URLTEST",
+        "FALLBACK", "LOADBALANCE", "RELAY", "SMART", "DNS",
+    ):
+        assert f'"{policy_type}"' not in allowlist
+    assert "std::toupper" in controller
+    assert "concreteTypesV1.contains(type)" in controller
+    assert '!node.contains("all") && !node.contains("now")' in controller
+    assert 'node.at("name").get<std::string>() == settings.node' in controller
+    assert "prohibited" not in controller
 
 
 def test_build_script_builds_native_binaries_and_logs():
