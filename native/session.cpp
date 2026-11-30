@@ -322,16 +322,14 @@ static void loadDesktopToken(Handle& shell, Handle& desktop) {
     const auto window = GetShellWindow();
     DWORD shellPid = 0;
     require(window && GetWindowThreadProcessId(window, &shellPid) && shellPid, "interactive shell unavailable");
-    shell.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shellPid);
+    shell.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_CREATE_PROCESS, FALSE, shellPid);
     requireWin32(shell.value != nullptr, "open interactive shell failed");
     Handle token;
     requireWin32(OpenProcessToken(shell.value, TOKEN_QUERY | TOKEN_DUPLICATE, &token.value),
         "open interactive shell token failed");
     requireDesktopToken(token.value, elevated.value);
-    constexpr DWORD access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY;
-    requireWin32(DuplicateTokenEx(token.value, access, nullptr, SecurityImpersonation, TokenPrimary,
-        &desktop.value), "duplicate desktop primary token failed");
-    requireDesktopToken(desktop.value, elevated.value);
+    desktop.value = token.value;
+    token.value = nullptr;
 }
 
 static std::vector<wchar_t> desktopEnvironment(HANDLE token) {
@@ -441,7 +439,7 @@ static void runClaudeLauncher(const fs::path& executable, const fs::path& path, 
     }
 }
 
-static void startApp(const fs::path& executable, const fs::path& path, HANDLE job, HANDLE desktop) {
+static void startApp(const fs::path& executable, const fs::path& path, HANDLE job, HANDLE shell, HANDLE desktop) {
     if (running(path)) return;
     GUID nonce{};
     wchar_t suffix[40]{};
@@ -468,19 +466,37 @@ static void startApp(const fs::path& executable, const fs::path& path, HANDLE jo
 
     auto env = desktopEnvironment(desktop);
     auto command = quote(executable) + L" --launch-claude " + quote(path) + L" " + quote(fs::path(pipeName));
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
+    SIZE_T bytes = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+    require(bytes > 0, "cannot size desktop launch attributes");
+    std::vector<unsigned char> storage(bytes);
+    const auto attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+    requireWin32(InitializeProcThreadAttributeList(attributes, 1, 0, &bytes), "cannot initialize desktop launch attributes");
+    struct DeleteAttributes {
+        LPPROC_THREAD_ATTRIBUTE_LIST value;
+        ~DeleteAttributes() { DeleteProcThreadAttributeList(value); }
+    } cleanup{attributes};
+    requireWin32(UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS,
+        &shell, sizeof(shell), nullptr, nullptr), "cannot bind the desktop launcher parent");
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.lpAttributeList = attributes;
     wchar_t desktopName[] = L"winsta0\\default";
-    startup.lpDesktop = desktopName;
+    startup.StartupInfo.lpDesktop = desktopName;
     wchar_t directory[MAX_PATH];
     const auto directoryLength = GetSystemDirectoryW(directory, static_cast<UINT>(std::size(directory)));
     require(directoryLength > 0 && directoryLength < std::size(directory), "cannot resolve launcher directory");
     PROCESS_INFORMATION process{};
-    requireWin32(CreateProcessWithTokenW(desktop, 0, executable.c_str(), command.data(),
-        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
-        env.data(), directory, &startup, &process), "cannot start desktop launcher");
+    // The helper is unpackaged so ordinary process creation can inherit the
+    // verified shell token. Only the helper activates the MSIX application.
+    requireWin32(CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
+        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
+        env.data(), directory, &startup.StartupInfo, &process), "cannot start desktop launcher");
     Handle broker(process.hProcess), thread(process.hThread);
     try {
+        Handle brokerToken;
+        requireWin32(OpenProcessToken(broker.value, TOKEN_QUERY, &brokerToken.value), "open desktop launcher token failed");
+        requireDesktopToken(brokerToken.value, desktop);
         requireWin32(ResumeThread(thread.value) != DWORD(-1), "cannot resume desktop launcher");
         const auto deadline = GetTickCount64() + 5500;
         for (;;) {
@@ -667,7 +683,7 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
         require(scope.call(L"status-lock") == 0 &&
             scope.call(L"status") >= 2 * scope.identities, "WFP unlock verification failed");
         require(gate.safe() && watchdog.alive(), "gateway or watchdog not verified before app launch");
-        startApp(executable, settings.claude, job.value, desktop.value);
+        startApp(executable, settings.claude, job.value, shell.value, desktop.value);
         log.write("Claude started");
         auto lastSeen = now();
         auto nextInventory = now();
@@ -676,7 +692,7 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
             if (!gate.fresh()) { gate.stop("verification lease expired"); break; }
             gate.acceptClients();
             if (gate.safe() && WaitForSingleObject(request.value, 0) == WAIT_OBJECT_0) {
-                startApp(executable, settings.claude, job.value, desktop.value);
+                startApp(executable, settings.claude, job.value, shell.value, desktop.value);
                 lastSeen = now();
                 log.write("Claude requested");
             }
