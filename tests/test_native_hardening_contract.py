@@ -48,7 +48,9 @@ def test_manager_validates_filtered_token_before_unlock_and_child_before_resume(
     session = source[source.index("static int session("):source.index("int wmain(")]
     launch = source[source.index("static void startApp("):source.index("static void verifyLegacyInChild(")]
     assert session.index("loadDesktopToken(desktop)") < session.index('scope.call(L"unlock")')
-    assert "TokenLinkedToken" in source and "TokenElevationTypeLimited" in source
+    assert "GetShellWindow()" in source and "TokenElevationTypeLimited" in source
+    assert "TokenLinkedToken" not in source
+    assert source.index("requireDesktopToken(token.value, elevated.value)") < source.index("DuplicateTokenEx(token.value")
     assert "SECURITY_MANDATORY_HIGH_RID" in source
     assert "CreateProcessW(" not in launch
     assert "CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT" in launch

@@ -291,9 +291,19 @@ static void loadDesktopToken(Handle& desktop) {
     requireWin32(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &elevated.value), "open manager token failed");
     require(tokenValue<TOKEN_ELEVATION_TYPE>(elevated.value, TokenElevationType) == TokenElevationTypeFull,
         "protected task requires an elevated interactive account with UAC enabled");
-    Handle linked(tokenValue<TOKEN_LINKED_TOKEN>(elevated.value, TokenLinkedToken).LinkedToken);
+    // The linked-token handle can have an anonymous impersonation level.
+    // The current interactive shell has the primary desktop token we need.
+    const auto window = GetShellWindow();
+    DWORD shellPid = 0;
+    require(window && GetWindowThreadProcessId(window, &shellPid) && shellPid, "interactive shell unavailable");
+    Handle shell(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shellPid));
+    requireWin32(shell.value != nullptr, "open interactive shell failed");
+    Handle token;
+    requireWin32(OpenProcessToken(shell.value, TOKEN_QUERY | TOKEN_DUPLICATE, &token.value),
+        "open interactive shell token failed");
+    requireDesktopToken(token.value, elevated.value);
     constexpr DWORD access = TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_QUERY;
-    requireWin32(DuplicateTokenEx(linked.value, access, nullptr, SecurityImpersonation, TokenPrimary,
+    requireWin32(DuplicateTokenEx(token.value, access, nullptr, SecurityImpersonation, TokenPrimary,
         &desktop.value), "duplicate desktop token failed");
     requireDesktopToken(desktop.value, elevated.value);
 }
