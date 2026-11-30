@@ -38,7 +38,7 @@ jobs:
           sed -i "s/$old/$pin/g" native/guard.hpp lab/oem/pr/windows/Auto-Reconcile.ps1 lab/oem/pr/windows/Wfp-Control.ps1
           grep -F "$pin" native/guard.hpp lab/oem/pr/windows/Auto-Reconcile.ps1 lab/oem/pr/windows/Wfp-Control.ps1
           "$gcc" -Os -Wall -Wextra -nostdlib -fno-stack-protector -s '-Wl,-e,watchdogEntry' '-Wl,--subsystem,windows' native/watchdog.c -o lab/oem/pr/bin/AISLiteWatchdog.exe -lkernel32 -lgcc
-          "$gxx" -std=c++20 -Os -Wall -Wextra -static -municode -s -ffunction-sections -fdata-sections '-Wl,--gc-sections' native/session.cpp -o lab/oem/pr/bin/AISLiteNative.exe -lwinhttp -lws2_32 -liphlpapi -lbcrypt -ltaskschd -lole32 -loleaut32 -luuid -lpsapi -ladvapi32 -luserenv
+          "$gxx" -std=c++20 -Os -Wall -Wextra -static -municode -s -ffunction-sections -fdata-sections '-Wl,--gc-sections' native/session.cpp -o lab/oem/pr/bin/AISLiteNative.exe -lwinhttp -lws2_32 -liphlpapi -lbcrypt -ltaskschd -lole32 -loleaut32 -luuid -lpsapi -ladvapi32 -luserenv -luser32
       - name: Fetch and verify official guest media and dependencies
         shell: bash
         run: |
