@@ -3,7 +3,6 @@ on:
   push:
     branches:
       - main
-      - directory-root-ai-switcher-2026-11-07
   pull_request:
 jobs:
   windows-powershell5:

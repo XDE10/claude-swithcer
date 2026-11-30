@@ -1,141 +1,117 @@
-# AI Switcher Lite (Claude Desktop + FlClash + WFP)
+[English](#ai-switcher-lite) · [简体中文](#ai-switcher-lite中文)
 
-**English** | [简体中文](README.zh-CN.md)
+# AI Switcher Lite
 
-A lightweight, **fail-closed** Windows native C++ network gate for **Claude Desktop (Microsoft Store)** backed by **FlClash** and **Windows Filtering Platform (WFP)**.
+AI Switcher Lite is a fail-closed Windows network gate for Microsoft Store Claude Desktop. It uses Windows Filtering Platform (WFP) and a dedicated FlClash listener to restrict Claude to an approved fixed IPv4 exit.
 
-It guarantees that Claude Desktop can only reach the internet through your single approved fixed exit IP—with zero resident Python/PowerShell processes, an independent 4 KB watchdog, and automatic recovery when Store updates bump Claude's install path.
+- WFP locks the tracked Claude identities before startup. A protected session permits TCP to the local gateway at `127.0.0.1:17891`, which forwards to FlClash at `127.0.0.1:17892`.
+- The native manager checks the dedicated listener, controller policy and exit IP through two independent endpoints before opening the session. A separate watchdog attempts to restore the WFP lock before terminating a stalled manager.
+- The scheduled task reconciles the manifest after Microsoft Store updates. The session manager and watchdog are native executables.
 
-> **AI Agents:** Read [`AGENTS.md`](AGENTS.md) for automated build, deployment, FlClash wiring, and security invariants.
+## Install and launch
 
----
+Use x64 Windows 10 or 11 with Microsoft Store Claude Desktop (package family `Claude_pzs8sxrjxfjjc`), Windows PowerShell 5.1 or later, and an x64 MinGW-w64 toolchain with C++20 support. Put `g++.exe` and its companion `gcc.exe` on PATH.
 
-## How It Works
+1. Clone to the folder where the scheduled task will run and build the native executables.
 
-```text
-Open-Claude.cmd / Start Menu
-  └─ Scheduled Task (\AISLite-Protected-Claude, elevated, battery-safe)
-       └─ windows/Lite-Hidden-TaskHost.vbs
-            └─ windows/Auto-Reconcile.ps1 (one-shot: refresh Store Claude manifest + verify WFP lock)
-                 └─ bin/AISLiteNative.exe (native C++ session manager & loopback gateway)
-                      ├─ 127.0.0.1:17891 ──► FlClash dedicated listener 127.0.0.1:17892 ──► Approved fixed node
-                      ├─ Independent watchdog: bin/AISLiteWatchdog.exe (re-locks WFP within 8s if manager hangs)
-                      └─ Job Object (KILL_ON_JOB_CLOSE) hosting Claude Desktop (--proxy-server=http://127.0.0.1:17891)
-```
+   ```powershell
+   git clone https://github.com/XDE10/claude-swithcer.git AI-Switcher
+   Set-Location AI-Switcher
+   .\windows\Build-Native.ps1 -Install -BuildWfpGuard
+   ```
 
-### Security Guarantees
-- **Fail-closed WFP kernel lock:** While idle or on any health-check failure, WFP blocks all IPv4/IPv6 egress for Claude executables and its AppContainer SID. When active, WFP permits **only** TCP loopback to `127.0.0.1:17891`.
-- **Four-stage pre-unlock verification:** Before unlocking WFP, `AISLiteNative.exe` verifies (1) no conflicting legacy tasks, (2) exact `listeners` entry `ai-switcher-lite-in` (`127.0.0.1:17892`, `udp: false`) in FlClash's active `config.yaml`, (3) FlClash controller API (`mode=rule`, `ipv6=false`, TUN + `auto-route` + `any:53` DNS hijack, concrete outbound node), and (4) dual-endpoint egress IP check (`api.ipify.org` and `ipinfo.io/ip`) matching `approved_ip`.
-- **Continuous monitoring + 8s watchdog failover:** Re-checks controller every 1s (7s lease) and egress IP every 15s (35s lease). If the manager crashes or freezes, `AISLiteWatchdog.exe` reapplies the WFP lock **before** terminating the manager and its Job Object.
+   Compare the printed `wfp_guard.exe` SHA-256 to the pins in [guard.hpp](native/guard.hpp), [Auto-Reconcile.ps1](windows/Auto-Reconcile.ps1), and [Wfp-Control.ps1](windows/Wfp-Control.ps1). If your source build produces a different hash, update all three pins with the lowercase SHA-256 of the helper you just built and rerun `.\windows\Build-Native.ps1 -Install` to embed it in the manager.
 
----
+2. In [FlClash], set Rule mode, disable IPv6, enable TUN with `auto-route` and `dns-hijack: any:53`, and configure a token-protected controller on `127.0.0.1:9090`. Copy the [override script] into FlClash and bind it to the active subscription profile. Set `approvedNode` to the exact name of a concrete outbound node with the expected fixed exit IP. Bind the override to each profile you switch to.
 
-## Directory Layout
+3. Run setup from the repository root in an **Administrator PowerShell** window under the Windows account that uses Claude. Setup prompts for the approved exit IPv4 and controller token. If the active YAML is outside the default FlClash path, pass `-FlClashConfig` with that path.
 
-Everything lives in one flat repository root—no nested folders. Local secrets, binaries, logs, and reports are excluded by `.gitignore`.
+   ```powershell
+   .\windows\Setup-ClaudeGuard.ps1 -ApprovedNode 'AIS-Approved-IP'
+   ```
 
-```text
-.
-├── Open-Claude.cmd                  # Launch protected Claude via scheduled task
-├── config.example.json              # Sanitized config template (copy via Setup-ClaudeGuard.ps1)
-├── AGENTS.md                        # Automated deployment & invariant guide for AI agents
-├── native/                          # C++20 / C source (session, policy, guard, watchdog, wfp_guard)
-├── windows/
-│   ├── Setup-ClaudeGuard.ps1        # One-click setup & task migration (Administrator)
-│   ├── Build-Native.ps1             # MinGW-w64 build script
-│   ├── Auto-Reconcile.ps1           # Startup Store-package discovery & WFP lock verifier
-│   ├── Lite-Hidden-TaskHost.vbs     # Hidden task scheduler wrapper
-│   ├── Launch-Protected-Claude.vbs  # Silent launcher wrapper
-│   ├── Wfp-Control.ps1              # Manual WFP inspect / lock / open utility
-│   └── Verify-NativeTasks.ps1       # Verifies scheduled task wiring & no resident script managers
-├── tests/                           # Contract tests, PowerShell function tests, watchdog test
-├── bin/                             # [gitignored] Built EXEs: AISLiteNative, AISLiteWatchdog, wfp_guard
-├── private/                         # [gitignored] Local config.json & claude-manifest.txt
-└── logs/                            # [gitignored] Runtime log (native-lite.log)
-```
+   Use the same node name as in the override. Setup writes the local config and identity manifest, applies the WFP lock and baseline rules, registers `\AISLite-Protected-Claude`, and runs the native preflight audit. Confirm `NATIVE_PREFLIGHT_OK` before launching.
 
----
+4. Double-click [Open-Claude.cmd](Open-Claude.cmd). It starts the protected scheduled task. The optional [silent launcher](windows/Launch-Protected-Claude.vbs) starts the same task.
 
-## Quick Start (Windows)
-
-### Prerequisites
-- Windows 10/11 with **Claude Desktop (Microsoft Store)** installed (`Claude_pzs8sxrjxfjjc`).
-- **FlClash** running in `Rule` mode with **TUN enabled**, **IPv6 disabled**, and `external-controller` on `127.0.0.1:9090`.
-- **MinGW-w64** (`g++.exe` / `gcc.exe` on `PATH`) to compile the native binaries.
-
-### 1. Clone & Build Native Binaries
-```powershell
-git clone https://github.com/XDE10/claude-swithcer.git AI-Switcher
-cd AI-Switcher
-
-# First-time build including wfp_guard.exe:
-.\windows\Build-Native.ps1 -Install -BuildWfpGuard
-```
-> **Important:** `native/guard.hpp`, `windows/Auto-Reconcile.ps1`, and `windows/Wfp-Control.ps1` verify the SHA-256 hash of `bin/wfp_guard.exe`. If you compile `wfp_guard.exe` yourself, update that pinned SHA-256 in those three files, then rebuild `AISLiteNative.exe`:
-> ```powershell
-> .\windows\Build-Native.ps1 -Install
-> ```
-
-### 2. Configure FlClash Dedicated Listener (`127.0.0.1:17892`)
-In FlClash, bind a **Script Overwrite** to your active subscription that pins a concrete outbound node (not a `select`/`url-test`/`fallback` group) and exposes `ai-switcher-lite-in` on `127.0.0.1:17892`:
-
-```javascript
-function main(config) {
-  // Replace "YOUR-CONCRETE-NODE" with an exact concrete node name from your subscription,
-  // or inject a fixed concrete outbound node named "AIS-Approved-IP".
-  config.listeners = (Array.isArray(config.listeners) ? config.listeners : [])
-    .filter(x => x && x.name !== "ai-switcher-lite-in");
-  config.listeners.push({
-    name: "ai-switcher-lite-in",
-    type: "mixed",
-    listen: "127.0.0.1",
-    port: 17892,
-    udp: false,
-    proxy: "AIS-Approved-IP"
-  });
-  return config;
-}
-```
-> **Tip:** FlClash binds script overwrites **per subscription profile**. Whenever you add or switch to a new subscription in FlClash, select this override script for that profile as well.
-
-### 3. One-Click Setup (Administrator PowerShell)
-Run in an **Administrator** PowerShell window from the repo root:
-```powershell
-.\windows\Setup-ClaudeGuard.ps1 `
-  -ApprovedIp "YOUR_FIXED_EXIT_IPV4" `
-  -ApprovedNode "AIS-Approved-IP" `
-  -ControllerSecret "YOUR_CONTROLLER_SECRET"
-```
-This automatically:
-1. Detects Store Claude Desktop and generates `private/config.json` + `private/claude-manifest.txt`.
-2. Installs the fail-closed WFP lock and base filters.
-3. Registers `\AISLite-Protected-Claude` (elevated, **allowed on battery power**).
-4. Runs `bin\AISLiteNative.exe --audit` to verify FlClash, TUN, listener, and exit IP.
-
-### 4. Launch Claude
-Double-click `Open-Claude.cmd` (or trigger `\AISLite-Protected-Claude` from a Start Menu shortcut).
-
----
-
-## Common Commands
+## Maintenance and tests
 
 ```powershell
-# Preflight audit without launching Claude
+# Check the proxy preflight and inspect the idle WFP lock
 .\bin\AISLiteNative.exe --audit
-
-# Inspect WFP filter counts (read-only)
 .\windows\Wfp-Control.ps1 -Mode Inspect
 
-# Update scheduled task path after moving this folder (Administrator)
+# Repoint an existing task after moving the project folder (Administrator)
 .\windows\Setup-ClaudeGuard.ps1 -UpdateTaskOnly
+.\windows\Verify-NativeTasks.ps1
 
-# Run unit & contract tests
+# Build first to include the native watchdog test
+python -m pip install pytest
 python -m pytest -q
 .\tests\Test-AutoReconcile-Functions.ps1
 ```
 
----
+The proxy audit checks controller policy and exit IP. Use the WFP inspection separately to confirm `locked: True` while idle. System DNS delegation relies on FlClash TUN. Keep `private/`, `logs/`, `reports/`, and built executables local.
 
-## Security & Privacy Notes
-- Never commit `private/`, `logs/`, `reports/`, `backups/`, or `bin/*.exe`.
-- App-scoped WFP rules block direct app egress, while system DNS delegation relies on FlClash TUN (`auto-route` + `dns-hijack: any:53`). Keep TUN enabled and verify DNS behavior on your own network if you require strict DNS leak guarantees.
+See [AGENTS.md](AGENTS.md) for deployment details, [Actions] for automated checks, [security policy] for reporting, and [third-party notices] for bundled license terms. The repository currently has no project-wide license.
+
+# AI Switcher Lite（中文）
+
+AI Switcher Lite 是面向 Microsoft Store 版 Claude Desktop 的 Windows 失效锁网工具。它通过 Windows 筛选平台（WFP）和 FlClash 专用监听，将 Claude 的联网出口限定为指定的固定 IPv4。
+
+- 启动前，WFP 锁定清单中的 Claude 身份。受保护会话只允许通过 TCP 访问本地网关 `127.0.0.1:17891`，再转发到 FlClash 的 `127.0.0.1:17892`。
+- 原生管理器在放行前校验专用监听、Controller 策略，并通过两个独立端点确认出口 IP。管理器失去响应时，独立看门狗先尝试恢复 WFP 锁，再终止管理器。
+- 计划任务会在 Microsoft Store 更新后核对并刷新身份清单。会话管理器和看门狗均为原生程序。
+
+## 安装与启动
+
+需要 x64 Windows 10 或 11、Microsoft Store 版 Claude Desktop（包家族名 `Claude_pzs8sxrjxfjjc`）、Windows PowerShell 5.1 或更高版本，以及支持 C++20 的 x64 MinGW-w64。将同套工具链的 `g++.exe` 和 `gcc.exe` 加入 PATH。
+
+1. 克隆到计划任务将长期使用的目录，编译原生程序。
+
+   ```powershell
+   git clone https://github.com/XDE10/claude-swithcer.git AI-Switcher
+   Set-Location AI-Switcher
+   .\windows\Build-Native.ps1 -Install -BuildWfpGuard
+   ```
+
+   将输出中的 `wfp_guard.exe` SHA-256 与 [guard.hpp](native/guard.hpp)、[Auto-Reconcile.ps1](windows/Auto-Reconcile.ps1) 和 [Wfp-Control.ps1](windows/Wfp-Control.ps1) 中的固定值比对。如果本机编译出的哈希不同，将刚从源码编译的辅助程序的 SHA-256 转为小写，更新这三处，再执行 `.\windows\Build-Native.ps1 -Install` 将其编入会话管理器。
+
+2. 在 [FlClash] 中选择规则模式，关闭 IPv6，开启 TUN、`auto-route` 与 `dns-hijack: any:53`，并在 `127.0.0.1:9090` 配置带令牌的 Controller。将[覆写脚本][override script]复制到 FlClash 并绑定当前订阅。把 `approvedNode` 改成具有预期固定出口 IP 的具体出站节点全名。每次切换订阅，都要给新订阅绑定覆写。
+
+3. 用运行 Claude 的 Windows 账户打开**管理员 PowerShell**，从仓库根目录执行初始化。脚本会提示输入固定出口 IPv4 和 Controller 令牌。若生效的 YAML 位于 FlClash 默认路径以外，用 `-FlClashConfig` 指定路径。
+
+   ```powershell
+   .\windows\Setup-ClaudeGuard.ps1 -ApprovedNode 'AIS-Approved-IP'
+   ```
+
+   节点名须与覆写脚本一致。初始化会写入本地配置和身份清单、应用 WFP 锁和基础规则、注册 `\AISLite-Protected-Claude`，并运行原生预检。确认输出 `NATIVE_PREFLIGHT_OK` 后再启动。
+
+4. 双击 [Open-Claude.cmd](Open-Claude.cmd) 触发受保护计划任务。可选的[静默启动器](windows/Launch-Protected-Claude.vbs)调用同一个任务。
+
+## 维护与测试
+
+```powershell
+# 运行代理预检，查看空闲时的 WFP 锁
+.\bin\AISLiteNative.exe --audit
+.\windows\Wfp-Control.ps1 -Mode Inspect
+
+# 项目移至新目录后更新现有任务路径（管理员）
+.\windows\Setup-ClaudeGuard.ps1 -UpdateTaskOnly
+.\windows\Verify-NativeTasks.ps1
+
+# 先完成构建，pytest 才能运行原生看门狗测试
+python -m pip install pytest
+python -m pytest -q
+.\tests\Test-AutoReconcile-Functions.ps1
+```
+
+代理预检验证 Controller 策略和出口 IP。空闲时可单独检查 WFP，确认 `locked: True`。系统 DNS 转发依赖 FlClash TUN。请将 `private/`、`logs/`、`reports/` 和编译后的程序保留在本地。
+
+部署细节见 [AGENTS.md](AGENTS.md)，自动化检查见 [Actions]，漏洞报告见[安全政策][security policy]，内置依赖的许可见[第三方声明][third-party notices]。仓库目前没有项目级许可证。
+
+[FlClash]: https://github.com/concord-net/FlClash/releases
+[override script]: examples/flclash-override.js
+[Actions]: https://github.com/XDE10/claude-swithcer/actions/workflows/auto-update-windows.yml
+[security policy]: .github/SECURITY.md
+[third-party notices]: third-party/README.md
