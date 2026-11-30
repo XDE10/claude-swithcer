@@ -3,6 +3,8 @@
 #include <tlhelp32.h>
 #include <psapi.h>
 #include <userenv.h>
+#include <appmodel.h>
+#include <shlobj.h>
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -328,24 +330,52 @@ static std::vector<wchar_t> desktopEnvironment(HANDLE token) {
     return block;
 }
 
-static void startApp(const fs::path& path, HANDLE job, HANDLE desktop) {
+static fs::path claudeExecutionAlias() {
+    wchar_t* raw = nullptr;
+    const HRESULT result = SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DONT_VERIFY, nullptr, &raw);
+    std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> folder(raw, CoTaskMemFree);
+    require(SUCCEEDED(result) && folder, "cannot resolve local app data for Claude");
+    const auto alias = fs::path(folder.get()) / L"Microsoft/WindowsApps/claude-desktop.exe";
+    const auto attributes = GetFileAttributesW(alias.c_str());
+    require(attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+        !(attributes & FILE_ATTRIBUTE_DIRECTORY), "Claude MSIX execution alias is unavailable");
+    return alias;
+}
+
+static void requireClaudeIdentity(HANDLE child, const fs::path& expectedImage) {
+    wchar_t image[32768];
+    DWORD imageLength = static_cast<DWORD>(std::size(image));
+    requireWin32(QueryFullProcessImageNameW(child, 0, image, &imageLength), "read Claude image failed");
+    require(samePath(fs::path(std::wstring_view(image, imageLength)), expectedImage),
+        "Claude alias resolved to an image outside the protected manifest");
+    wchar_t family[128];
+    UINT32 familyLength = static_cast<UINT32>(std::size(family));
+    require(GetPackageFamilyName(child, &familyLength, family) == ERROR_SUCCESS &&
+        std::wstring_view(family) == L"Claude_pzs8sxrjxfjjc", "Claude alias resolved to another package");
+}
+
+static void startApp(const fs::path& path, const fs::path& alias, HANDLE job, HANDLE desktop) {
     if (running(path)) return;
     auto environment = desktopEnvironment(desktop);
-    auto command = quote(path) + L" --proxy-server=http://127.0.0.1:17891";
-    const auto directory = path.parent_path();
+    // Enter through the MSIX alias so Windows can activate the executable with its package identity.
+    auto command = quote(alias) + L" --proxy-server=http://127.0.0.1:17891";
+    wchar_t directory[MAX_PATH];
+    const auto directoryLength = GetSystemDirectoryW(directory, static_cast<UINT>(std::size(directory)));
+    require(directoryLength > 0 && directoryLength < std::size(directory), "cannot resolve the system directory");
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     wchar_t desktopName[] = L"winsta0\\default";
     startup.lpDesktop = desktopName;
     PROCESS_INFORMATION process{};
-    requireWin32(CreateProcessAsUserW(desktop, path.c_str(), command.data(), nullptr, nullptr, FALSE,
-        CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, environment.data(), directory.c_str(), &startup, &process),
+    requireWin32(CreateProcessAsUserW(desktop, alias.c_str(), command.data(), nullptr, nullptr, FALSE,
+        CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, environment.data(), directory, &startup, &process),
         "protected app launch failed");
     Handle child(process.hProcess), thread(process.hThread);
     try {
         Handle actual;
         requireWin32(OpenProcessToken(child.value, TOKEN_QUERY, &actual.value), "open Claude token failed");
         requireDesktopToken(actual.value, desktop);
+        requireClaudeIdentity(child.value, path);
         requireWin32(AssignProcessToJobObject(job, child.value), "cannot track protected application");
         requireWin32(ResumeThread(thread.value) != DWORD(-1), "cannot resume protected application");
     } catch (...) {
@@ -481,6 +511,7 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
 
     Handle desktop;
     loadDesktopToken(desktop);
+    const auto alias = claudeExecutionAlias();
 
     Watchdog watchdog(root, scope);
     Gate gate(settings, log);
@@ -506,7 +537,7 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
         require(scope.call(L"status-lock") == 0 &&
             scope.call(L"status") >= 2 * scope.identities, "WFP unlock verification failed");
         require(gate.safe() && watchdog.alive(), "gateway or watchdog not verified before app launch");
-        startApp(settings.claude, job.value, desktop.value);
+        startApp(settings.claude, alias, job.value, desktop.value);
         log.write("Claude started");
         auto lastSeen = now();
         auto nextInventory = now();
@@ -515,7 +546,7 @@ static int session(const fs::path& root, const fs::path& executable, const Setti
             if (!gate.fresh()) { gate.stop("verification lease expired"); break; }
             gate.acceptClients();
             if (gate.safe() && WaitForSingleObject(request.value, 0) == WAIT_OBJECT_0) {
-                startApp(settings.claude, job.value, desktop.value);
+                startApp(settings.claude, alias, job.value, desktop.value);
                 lastSeen = now();
                 log.write("Claude requested");
             }
@@ -574,6 +605,7 @@ int wmain(int argc, wchar_t** argv) {
             verifyNoLegacyTasks();
             Handle desktop;
             loadDesktopToken(desktop);
+            (void)claudeExecutionAlias();
             verifyController(settings);
             verifyEgress(settings);
             PROCESS_MEMORY_COUNTERS info{};

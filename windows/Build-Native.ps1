@@ -34,7 +34,7 @@ try {
     & $gxx.Source -std=c++20 -Os -Wall -Wextra -static -municode -s `
         -ffunction-sections -fdata-sections '-Wl,--gc-sections' `
         (Join-Path $root 'native\session.cpp') `
-        -o $managerOut -lwinhttp -lws2_32 -liphlpapi -lbcrypt -ltaskschd -lole32 -loleaut32 -luuid -lpsapi -ladvapi32 -luserenv -luser32
+        -o $managerOut -lwinhttp -lws2_32 -liphlpapi -lbcrypt -ltaskschd -lole32 -loleaut32 -luuid -lpsapi -ladvapi32 -luserenv -luser32 -lshell32
     if ($LASTEXITCODE -ne 0) { throw 'Native session manager build failed.' }
 
     $artifacts = @($managerOut, $watchdogOut)
