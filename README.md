@@ -59,7 +59,7 @@ python -m pytest -q
 
 预检验证过滤后的桌面令牌可用，并检查 Controller 策略和出口 IP。空闲时可单独检查 WFP，确认 `locked: True`。系统 DNS 转发依赖 FlClash TUN。请将 `private/`、`logs/`、`reports/` 和编译后的程序保留在本地。
 
-部署细节见 [AGENTS.md](AGENTS.md)，自动化检查见 [Actions]，漏洞报告见[安全政策][security policy]，内置依赖的许可见[第三方声明][third-party notices]。仓库目前没有项目级许可证。
+部署细节见 [AGENTS.md](AGENTS.md)，自动化检查见 [Actions]，漏洞报告见[安全政策][security policy]，内置依赖的许可见[第三方声明][third-party notices]。项目代码采用 [MIT 许可证](LICENSE)。
 
 # AI Switcher Lite
 
@@ -120,7 +120,7 @@ python -m pytest -q
 
 The audit verifies that a filtered desktop token is available and checks controller policy and exit IP. Use the WFP inspection separately to confirm `locked: True` while idle. System DNS delegation relies on FlClash TUN. Keep `private/`, `logs/`, `reports/`, and built executables local.
 
-See [AGENTS.md](AGENTS.md) for deployment details, [Actions] for automated checks, [security policy] for reporting, and [third-party notices] for bundled license terms. The repository currently has no project-wide license.
+See [AGENTS.md](AGENTS.md) for deployment details, [Actions] for automated checks, [security policy] for reporting, and [third-party notices] for bundled license terms. Repository code is licensed under the [MIT License](LICENSE).
 
 [FlClash]: https://github.com/concord-net/FlClash/releases
 [override script]: examples/flclash-override.js
