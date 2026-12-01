@@ -137,12 +137,12 @@ def test_bilingual_readme_and_agents_guide_exist():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     legacy_zh = (ROOT / "README.zh-CN.md").read_text(encoding="utf-8")
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    assert "[English](#ai-switcher-lite)" in readme
-    assert "[简体中文](#ai-switcher-lite中文)" in readme
-    en, zh = readme.split("# AI Switcher Lite（中文）", 1)
+    assert "[简体中文](#ai-switcher-lite中文) · [English](#ai-switcher-lite)" in readme
+    zh, en = readme.split("\n# AI Switcher Lite\n", 1)
     for command in ("Build-Native.ps1", "Setup-ClaudeGuard.ps1", "Open-Claude.cmd"):
         assert command in en and command in zh
     assert "README.md#ai-switcher-lite中文" in legacy_zh
+    assert "[acceptance commit]" in zh and "[acceptance commit]" in en
     assert "Setup-ClaudeGuard.ps1" in agents
     assert "AI_Switcher_Lite_FlClashOnly" not in en
     assert "AI_Switcher_Lite_FlClashOnly" not in zh
