@@ -250,13 +250,17 @@ if ($UpdateTaskOnly) {
     exit 0
 }
 
-$runtimeFiles = @('bin\AISLiteNative.exe','bin\AISLiteWatchdog.exe','bin\wfp_guard.exe',
+$runtimeFiles = @('bin\AISLiteNative.exe','bin\AISLiteWatchdog.exe','bin\wfp_guard.exe','bin\wfp_guard.sha256',
     'windows\Lite-Hidden-TaskHost.vbs','windows\Auto-Reconcile.ps1','windows\Wfp-Control.ps1')
 foreach ($relative in $runtimeFiles) {
     $file = Get-Item -LiteralPath (Join-Path $sourceRoot $relative) -Force
     if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw "Expected a regular build artifact or script: $relative"
     }
+}
+$sourcePin = [IO.File]::ReadAllText((Join-Path $sourceRoot 'bin\wfp_guard.sha256')).Trim()
+if ($sourcePin -ne (Get-FileHash -LiteralPath (Join-Path $sourceRoot 'bin\wfp_guard.exe') -Algorithm SHA256).Hash) {
+    throw 'WFP helper does not match its build pin. Rebuild with -BuildWfpGuard.'
 }
 
 # Keep values from the existing ACL-protected configuration during upgrades.

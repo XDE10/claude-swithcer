@@ -72,14 +72,29 @@ jobs:
           }, $false)
           . ([scriptblock]::Create($resolver.Extent.Text))
           $sid = Resolve-AppContainerSid 'Claude_pzs8sxrjxfjjc'
-          $manifest = Join-Path $env:RUNNER_TEMP 'aislite-package-only.txt'
+          $fixture = Join-Path $env:RUNNER_TEMP 'aislite-package-only'
+          New-Item -ItemType Directory -Path (Join-Path $fixture 'private'), (Join-Path $fixture 'bin') | Out-Null
+          $manifest = Join-Path $fixture 'private\claude-manifest.txt'
+          $fixtureHelper = Join-Path $fixture 'bin\wfp_guard.exe'
           [IO.File]::WriteAllText($manifest, "s$([char]9)$sid")
+          Copy-Item -LiteralPath $helper -Destination $fixtureHelper
           try {
             if ((Invoke-Guard lock $manifest 17891).filters -ne 2 -or
                 (Invoke-Guard status-lock).filters -ne 2 -or
                 (Invoke-Guard install $manifest 17891).filters -ne 4 -or
                 (Invoke-Guard status).filters -ne 4) {
               throw 'WFP did not register the expected package-only lock and base filters.'
+            }
+            $inspection = & ./windows/Wfp-Control.ps1 -Mode Inspect -Root $fixture
+            if (-not $inspection.locked -or $inspection.baseFilters -ne 4) {
+              throw 'The PowerShell control script could not inspect the built helper.'
+            }
+            Add-Content -LiteralPath $fixtureHelper -Value 'tampered'
+            try {
+              & ./windows/Wfp-Control.ps1 -Mode Inspect -Root $fixture
+              throw 'Unexpectedly accepted a modified helper.'
+            } catch {
+              if ($_.Exception.Message -ne 'WFP binary hash mismatch') { throw }
             }
             Write-Host 'Verified two package-only lock filters and four package-only base filters.'
           } finally {

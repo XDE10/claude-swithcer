@@ -50,11 +50,7 @@ Follow these exact steps when a user asks you to deploy this project from scratc
    - Check FlClash is running in `rule` mode with TUN enabled, `ipv6: false`, and controller listening on `127.0.0.1:9090`.
 2. **Build native binaries:**
    - Run `.\windows\Build-Native.ps1 -Install -BuildWfpGuard`.
-   - Take the printed SHA-256 of `bin\wfp_guard.exe` and update the pinned lowercase SHA-256 constant in:
-     - `native/guard.hpp`
-     - `windows/Auto-Reconcile.ps1`
-     - `windows/Wfp-Control.ps1`
-   - Re-run `.\windows\Build-Native.ps1 -Install` so `AISLiteNative.exe` embeds the updated hash.
+   - The build writes `bin\wfp_guard.sha256` and embeds the same pin in `AISLiteNative.exe`. Keep the helper, pin, and manager together.
 3. **Wire FlClash dedicated listener (`127.0.0.1:17892`):**
    - Guide the user to bind a FlClash Script Overwrite on their active profile that adds:
      ```javascript
@@ -76,7 +72,7 @@ Follow these exact steps when a user asks you to deploy this project from scratc
    - Run full setup to migrate an older checkout-based task after the protected session has finished. Use `-UpdateTaskOnly` only to re-register an existing protected Program Files installation.
 5. **Verify before finishing:**
    - Run `bin\AISLiteNative.exe --audit` from the installed runtime in an Administrator PowerShell. It must print `NATIVE_PREFLIGHT_OK` (exit code 0).
-   - `.\windows\Wfp-Control.ps1 -Mode Inspect` → `locked: True`.
+   - Run `.\windows\Wfp-Control.ps1 -Mode Inspect` from the installed runtime. It must report `locked: True`.
    - `python -m pytest -q` and `.\tests\Test-AutoReconcile-Functions.ps1` → all pass.
    - `git status` → confirm `private/`, `bin/*.exe`, and `logs/` are **not** staged or untracked.
 

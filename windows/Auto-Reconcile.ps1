@@ -12,7 +12,7 @@ $stamp=Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $log=Join-Path $dir "reconcile-$stamp.json"
 $summary=Join-Path $dir 'latest.txt'
 $report=[ordered]@{time=(Get-Date).ToUniversalTime().ToString('o');client=$Client;status='FAILED';claude='';changed=$false;error=''}
-$helperHash='881d4854271fb4ecb5d306d5060bdf1acd9fb7358e61965df412913f7fab84c4'
+$helperPin=Join-Path $root 'bin\wfp_guard.sha256'
 $scope=@{name='Claude';exe=(Join-Path $root 'bin\wfp_guard.exe');manifest=(Join-Path $root 'private\claude-manifest.txt')}
 $mutex=$null
 $held=$false
@@ -24,6 +24,8 @@ function File([string]$Path) {
 function Hash([string]$Path) {return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()}
 function Wfp([hashtable]$Scope,[string[]]$OperationArgs) {
     File $Scope.exe
+    File $helperPin
+    $helperHash=[IO.File]::ReadAllText($helperPin).Trim()
     if ((Hash $Scope.exe) -ne $helperHash){throw "WFP helper hash invalid: $($Scope.name)"}
     $out = & $Scope.exe @OperationArgs 2>&1
     if ($LASTEXITCODE -ne 0){throw "WFP $($Scope.name) $($OperationArgs[0]) failed: $($out | Out-String)"}

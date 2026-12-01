@@ -8,6 +8,8 @@ AI Switcher Lite is a fail-closed Windows network gate for Microsoft Store Claud
 - The native manager checks the dedicated listener, controller policy and exit IP through two independent endpoints before opening the session. A separate watchdog attempts to restore the WFP lock before terminating a stalled manager.
 - The scheduled task reconciles the manifest after Microsoft Store updates. The elevated manager and watchdog are native executables. Claude uses the same account’s filtered, medium-integrity desktop token.
 
+[Windows acceptance] for [`ce034e9`][accepted commit] confirmed that the task registers, the official Claude MSIX launches at medium integrity, and the watchdog restores all 18 WFP lock filters after the manager is suspended.
+
 ## Install and launch
 
 Use x64 Windows 10 or 11 with Microsoft Store Claude Desktop (package family `Claude_pzs8sxrjxfjjc`), 64-bit Windows PowerShell 5.1 or later, an interactive administrator account with UAC enabled, and an x64 MinGW-w64 toolchain with C++20 support. Put `g++.exe` and its companion `gcc.exe` on PATH.
@@ -20,7 +22,7 @@ Use x64 Windows 10 or 11 with Microsoft Store Claude Desktop (package family `Cl
    .\windows\Build-Native.ps1 -Install -BuildWfpGuard
    ```
 
-   Compare the printed `wfp_guard.exe` SHA-256 to the pins in [guard.hpp](native/guard.hpp), [Auto-Reconcile.ps1](windows/Auto-Reconcile.ps1), and [Wfp-Control.ps1](windows/Wfp-Control.ps1). If your source build produces a different hash, update all three pins with the lowercase SHA-256 of the helper you just built and rerun `.\windows\Build-Native.ps1 -Install` to embed it in the manager.
+   The build pins the SHA-256 of the helper it compiles. Setup installs the helper and its pin together, so you can continue without editing source files.
 
 2. In [FlClash], set Rule mode, disable IPv6, enable TUN with `auto-route` and `dns-hijack: any:53`, and configure a token-protected controller on `127.0.0.1:9090`. Copy the [override script] into FlClash and bind it to the active subscription profile. Set `approvedNode` to the exact name of a concrete outbound node with the expected fixed exit IP. Bind the override to each profile you switch to.
 
@@ -42,7 +44,7 @@ Use x64 Windows 10 or 11 with Microsoft Store Claude Desktop (package family `Cl
 # In Administrator PowerShell, check the installed runtime and idle WFP lock
 $runtime = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'AI Switcher Lite'
 & (Join-Path $runtime 'bin\AISLiteNative.exe') --audit
-.\windows\Wfp-Control.ps1 -Mode Inspect
+& (Join-Path $runtime 'windows\Wfp-Control.ps1') -Mode Inspect
 
 # Re-register a task for an existing protected Program Files installation
 .\windows\Setup-ClaudeGuard.ps1 -UpdateTaskOnly
@@ -67,6 +69,8 @@ AI Switcher Lite 是面向 Microsoft Store 版 Claude Desktop 的 Windows 失效
 - 原生管理器在放行前校验专用监听、Controller 策略，并通过两个独立端点确认出口 IP。管理器失去响应时，独立看门狗先尝试恢复 WFP 锁，再终止管理器。
 - 计划任务会在 Microsoft Store 更新后核对并刷新身份清单。提权运行的会话管理器和看门狗均为原生程序。Claude 使用同一账户经 UAC 过滤的中完整性桌面令牌。
 
+[`ce034e9`][accepted commit] 的 [Windows 验收][Windows acceptance]确认了计划任务注册、官方 Claude MSIX 中完整性启动，以及管理进程挂起后看门狗恢复全部 18 条 WFP 锁网规则。
+
 ## 安装与启动
 
 需要 x64 Windows 10 或 11、Microsoft Store 版 Claude Desktop（包家族名 `Claude_pzs8sxrjxfjjc`）、64 位 Windows PowerShell 5.1 或更高版本、启用 UAC 的交互式管理员账户，以及支持 C++20 的 x64 MinGW-w64。将同套工具链的 `g++.exe` 和 `gcc.exe` 加入 PATH。
@@ -79,7 +83,7 @@ AI Switcher Lite 是面向 Microsoft Store 版 Claude Desktop 的 Windows 失效
    .\windows\Build-Native.ps1 -Install -BuildWfpGuard
    ```
 
-   将输出中的 `wfp_guard.exe` SHA-256 与 [guard.hpp](native/guard.hpp)、[Auto-Reconcile.ps1](windows/Auto-Reconcile.ps1) 和 [Wfp-Control.ps1](windows/Wfp-Control.ps1) 中的固定值比对。如果本机编译出的哈希不同，将刚从源码编译的辅助程序的 SHA-256 转为小写，更新这三处，再执行 `.\windows\Build-Native.ps1 -Install` 将其编入会话管理器。
+   构建会自动固定刚编译的 WFP 助手的 SHA-256。初始化会一并安装助手和哈希文件，无需编辑源码。
 
 2. 在 [FlClash] 中选择规则模式，关闭 IPv6，开启 TUN、`auto-route` 与 `dns-hijack: any:53`，并在 `127.0.0.1:9090` 配置带令牌的 Controller。将[覆写脚本][override script]复制到 FlClash 并绑定当前订阅。把 `approvedNode` 改成具有预期固定出口 IP 的具体出站节点全名。每次切换订阅，都要给新订阅绑定覆写。
 
@@ -101,7 +105,7 @@ AI Switcher Lite 是面向 Microsoft Store 版 Claude Desktop 的 Windows 失效
 # 在管理员 PowerShell 中检查已安装运行环境和空闲时的 WFP 锁
 $runtime = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'AI Switcher Lite'
 & (Join-Path $runtime 'bin\AISLiteNative.exe') --audit
-.\windows\Wfp-Control.ps1 -Mode Inspect
+& (Join-Path $runtime 'windows\Wfp-Control.ps1') -Mode Inspect
 
 # 为已有的 Program Files 受保护安装重新注册任务
 .\windows\Setup-ClaudeGuard.ps1 -UpdateTaskOnly
@@ -121,5 +125,7 @@ python -m pytest -q
 [FlClash]: https://github.com/concord-net/FlClash/releases
 [override script]: examples/flclash-override.js
 [Actions]: https://github.com/XDE10/claude-swithcer/actions/workflows/auto-update-windows.yml
+[Windows acceptance]: https://github.com/XDE10/claude-swithcer/actions/runs/46466757292
+[accepted commit]: https://github.com/XDE10/claude-swithcer/commit/ce034e9f1f025c60c5ce3ec1c332229ceb1c3782
 [security policy]: .github/SECURITY.md
 [third-party notices]: third-party/README.md

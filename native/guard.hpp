@@ -1,6 +1,7 @@
 #pragma once
 
 #include "policy.hpp"
+#include <wfp_helper_pin.hpp>
 #include <bcrypt.h>
 #include <sddl.h>
 #include <taskschd.h>
@@ -96,9 +97,7 @@ struct Scope {
         manifestFile(CreateFileW(manifest.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr)) {
         require(helperFile.value != INVALID_HANDLE_VALUE && manifestFile.value != INVALID_HANDLE_VALUE,
                 "cannot pin WFP files");
-        require(sha256File(helper, 8 * 1024 * 1024) ==
-            "881d4854271fb4ecb5d306d5060bdf1acd9fb7358e61965df412913f7fab84c4",
-            "WFP helper hash mismatch");
+        require(sha256File(helper, 8 * 1024 * 1024) == AIS_WFP_HELPER_SHA256, "WFP helper hash mismatch");
         struct DerivedSid {
             PSID value = nullptr;
             ~DerivedSid() { if (value) FreeSid(value); }
