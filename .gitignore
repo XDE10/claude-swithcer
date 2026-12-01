@@ -15,6 +15,7 @@ backups/
 bin/*.exe
 bin/*.dll
 bin/*.pdb
+bin/wfp_guard*.sha256
 tests/*.exe
 *.obj
 *.ilk

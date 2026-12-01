@@ -15,9 +15,8 @@ if ([string]::IsNullOrWhiteSpace($Root)) {
     $Root = Join-Path $programFiles 'AI Switcher Lite'
 }
 $bin=Join-Path $Root 'bin'
-$trustedHashes=@{
-    'wfp_guard.exe'='881d4854271fb4ecb5d306d5060bdf1acd9fb7358e61965df412913f7fab84c4'
-}
+# Read the pin beside the trusted script's build, never from an arbitrary -Root.
+$helperPin=Join-Path (Split-Path -Parent $PSScriptRoot) 'bin\wfp_guard.sha256'
 
 $manifests=@(
     @{exe=(Join-Path $bin 'wfp_guard.exe'); manifest=(Join-Path $Root 'private\claude-manifest.txt')}
@@ -25,7 +24,14 @@ $manifests=@(
 function Run-Native([string]$Exe,[string[]]$Arguments){
     if(-not (Test-Path -LiteralPath $Exe -PathType Leaf)){throw 'WFP executable missing'}
     $file=[IO.Path]::GetFileName($Exe)
-    if(-not $trustedHashes.ContainsKey($file) -or (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $trustedHashes[$file]){throw 'WFP binary hash mismatch'}
+    $pinItem=Get-Item -LiteralPath $helperPin -Force
+    if($pinItem -isnot [IO.FileInfo] -or ($pinItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+        throw 'WFP helper pin must be a regular file'
+    }
+    $helperHash=[IO.File]::ReadAllText($helperPin).Trim()
+    if($file -ne 'wfp_guard.exe' -or (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash -ne $helperHash){
+        throw 'WFP binary hash mismatch'
+    }
     $output=& $Exe @Arguments 2>&1
     if($LASTEXITCODE -ne 0){throw "WFP helper failed: $($Arguments[0])"}
     try{return ($output|Out-String|ConvertFrom-Json -ErrorAction Stop)}catch{throw 'WFP helper returned invalid JSON'}
